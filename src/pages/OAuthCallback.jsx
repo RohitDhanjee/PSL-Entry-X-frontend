@@ -33,7 +33,7 @@ const OAuthCallback = () => {
           window.close();
         } else {
           localStorage.setItem('token', token);
-          navigate('/');
+          navigate('/dashboard');
         }
       } else {
         setError('No token received from OAuth provider');
