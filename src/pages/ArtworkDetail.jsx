@@ -74,8 +74,33 @@ const ArtworkDetail = () => {
   const [licenses, setLicenses] = useState([]);
   const [activeTab, setActiveTab] = useState("details");
 
-  // Get user identifier - with null checks
-  const userIdentifier = user ? UserIdentifier.getUserIdentifier(user) : null;
+  // ✅ Get user identifier with fallback to JWT token (for better reliability)
+  const getUserIdentifierWithFallback = () => {
+    // Try UserIdentifier first
+    const identifier = UserIdentifier.getUserIdentifier(user);
+    if (identifier) {
+      return identifier;
+    }
+    
+    // ✅ Fallback: Extract from JWT token
+    const token = localStorage.getItem('token') || sessionStorage.getItem('token');
+    if (token) {
+      try {
+        const payload = JSON.parse(atob(token.split('.')[1]));
+        const userIdFromToken = payload.userId || payload.user_id || payload.sub || payload.id;
+        if (userIdFromToken) {
+          console.log('✅ Using user ID from JWT token:', userIdFromToken);
+          return String(userIdFromToken);
+        }
+      } catch (error) {
+        console.error('Error decoding token:', error);
+      }
+    }
+    
+    return null;
+  };
+
+  const userIdentifier = getUserIdentifierWithFallback();
   const isPayPalUser = user ? UserIdentifier.isPayPalUser(user) : false;
   const isCryptoUser = user ? UserIdentifier.isCryptoUser(user) : false;
 
@@ -88,10 +113,21 @@ const ArtworkDetail = () => {
 
       setIsLoading(true);
       try {
-        // Fetch artwork details
+        // ✅ Fetch artwork details (always fetch fresh data to get latest owner_id)
         const artworkResponse = await artworksAPI.getByTokenId(tokenId);
         if (artworkResponse && artworkResponse.data) {
-          setArtwork(artworkResponse.data);
+          const artworkData = artworkResponse.data;
+          setArtwork(artworkData);
+          
+          // ✅ Log artwork ownership data for debugging
+          console.log('📦 Artwork Data Loaded:', {
+            token_id: artworkData.token_id,
+            owner_id: artworkData.owner_id,
+            creator_id: artworkData.creator_id,
+            owner_address: artworkData.owner_address,
+            payment_method: artworkData.payment_method,
+            current_userIdentifier: userIdentifier
+          });
         } else {
           console.error("Invalid artwork response:", artworkResponse);
           setArtwork(null);
@@ -128,7 +164,7 @@ const ArtworkDetail = () => {
     };
 
     fetchArtworkData();
-  }, [tokenId]);
+  }, [tokenId, userIdentifier]); // ✅ Re-fetch when userIdentifier changes (after login/purchase)
 
   const copyToClipboard = (text) => {
     if (!text) {
@@ -144,11 +180,85 @@ const ArtworkDetail = () => {
     return `${address.substring(0, 8)}...${address.substring(address.length - 6)}`;
   };
 
-  // Check if current user is owner (supports both crypto and PayPal users)
-  const isOwner = artwork && (
-    (account && artwork.owner_address?.toLowerCase() === account.toLowerCase()) ||
-    (userIdentifier && artwork.owner_id === userIdentifier)
-  );
+  // ✅ Check if current user is owner (supports both crypto and PayPal users)
+  // ✅ For crypto artworks: check owner_address
+  // ✅ For PayPal artworks: check owner_id (NOT creator_id - after purchase, owner_id is updated)
+  const isOwner = artwork && (() => {
+    if (!userIdentifier && !account) {
+      return false; // No user identifier available
+    }
+
+    // Crypto owner check
+    const isCryptoOwner = account && artwork.owner_address && 
+      account.toLowerCase() === artwork.owner_address.toLowerCase();
+    
+    // ✅ PayPal owner check (owner_id) - this is the current owner after purchase
+    // ✅ Use multiple comparison methods to handle different ID formats
+    let isPayPalOwner = false;
+    if (userIdentifier && artwork.owner_id) {
+      const userIdStr = String(userIdentifier).trim();
+      const ownerIdStr = String(artwork.owner_id).trim();
+      
+      // Direct string comparison
+      isPayPalOwner = userIdStr === ownerIdStr;
+      
+      // ✅ Also try ObjectId comparison (remove ObjectId wrapper if present)
+      if (!isPayPalOwner) {
+        const userIdClean = userIdStr.replace(/^ObjectId\(|\)$/g, '');
+        const ownerIdClean = ownerIdStr.replace(/^ObjectId\(|\)$/g, '');
+        isPayPalOwner = userIdClean === ownerIdClean;
+      }
+      
+      // ✅ Also try comparing last 24 chars (MongoDB ObjectId length)
+      if (!isPayPalOwner && userIdStr.length >= 24 && ownerIdStr.length >= 24) {
+        isPayPalOwner = userIdStr.slice(-24) === ownerIdStr.slice(-24);
+      }
+    }
+    
+    // ✅ Only check creator_id if owner_id is not set (initial state before first sale)
+    // After purchase, owner_id will be set to buyer's ID, so creator check should not apply
+    let isPayPalCreator = false;
+    if (!artwork.owner_id && userIdentifier && artwork.creator_id && artwork.payment_method === "paypal") {
+      const userIdStr = String(userIdentifier).trim();
+      const creatorIdStr = String(artwork.creator_id).trim();
+      isPayPalCreator = userIdStr === creatorIdStr;
+      
+      if (!isPayPalCreator) {
+        const userIdClean = userIdStr.replace(/^ObjectId\(|\)$/g, '');
+        const creatorIdClean = creatorIdStr.replace(/^ObjectId\(|\)$/g, '');
+        isPayPalCreator = userIdClean === creatorIdClean;
+      }
+    }
+    
+    const result = isCryptoOwner || isPayPalOwner || isPayPalCreator;
+    
+    // ✅ Enhanced debug logging
+    if (artwork) {
+      console.log("🔍 Owner Check Debug (ArtworkDetail):", {
+        artwork_id: artwork.token_id,
+        payment_method: artwork.payment_method,
+        userIdentifier: userIdentifier || 'NULL',
+        userIdentifier_type: typeof userIdentifier,
+        artwork_owner_id: artwork.owner_id || 'NULL',
+        artwork_owner_id_type: typeof artwork.owner_id,
+        artwork_creator_id: artwork.creator_id || 'NULL',
+        artwork_owner_address: artwork.owner_address || 'NULL',
+        account: account || 'NULL',
+        isCryptoOwner,
+        isPayPalOwner,
+        isPayPalCreator,
+        isOwner: result,
+        comparison_details: {
+          userIdStr: userIdentifier ? String(userIdentifier).trim() : 'NULL',
+          ownerIdStr: artwork.owner_id ? String(artwork.owner_id).trim() : 'NULL',
+          direct_match: userIdentifier && artwork.owner_id ? 
+            String(userIdentifier).trim() === String(artwork.owner_id).trim() : false
+        }
+      });
+    }
+    
+    return result;
+  })();
 
   // Format price display based on user type
   const formatPrice = (price) => {
@@ -255,6 +365,22 @@ const ArtworkDetail = () => {
               <p className="text-gray-600 mt-2">
                 Token ID: #{artwork.token_id}
               </p>
+              {/* ✅ Registration Method Badge */}
+              {artwork.payment_method && (
+                <div className="mt-3">
+                  {artwork.payment_method === "paypal" ? (
+                    <div className="inline-flex items-center gap-2 bg-green-100 text-green-800 px-3 py-1 rounded-full text-sm font-medium">
+                      <CreditCard className="w-4 h-4" />
+                      <span>Registered via PayPal</span>
+                    </div>
+                  ) : (
+                    <div className="inline-flex items-center gap-2 bg-blue-100 text-blue-800 px-3 py-1 rounded-full text-sm font-medium">
+                      <Wallet className="w-4 h-4" />
+                      <span>Registered via Crypto</span>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
             <div className="flex items-center gap-2 flex-wrap">
               <span
@@ -318,6 +444,18 @@ const ArtworkDetail = () => {
                 </Link>
               </div>
             )}
+            {isAuthenticated && isOwner && (
+              <div className="mt-6">
+                <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+                  <div className="flex items-center">
+                    <CheckCircle className="w-5 h-5 text-blue-600 mr-2" />
+                    <p className="text-blue-800 font-medium">
+                      This is your artwork. You cannot purchase your own artwork.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Details Section */}
@@ -377,33 +515,63 @@ const ArtworkDetail = () => {
                     Creator Information
                   </h3>
                   <div className="bg-gray-50 rounded-lg p-4">
-                    <div className="flex justify-between items-center mb-2">
-                      <span className="text-sm text-gray-600">
-                        Wallet Address
-                      </span>
-                      {artwork.creator_address && (
-                        <button
-                          onClick={() => copyToClipboard(artwork.creator_address)}
-                          className="text-gray-400 hover:text-gray-600 transition-colors"
-                          title="Copy address"
-                        >
-                          <Copy className="w-4 h-4" />
-                        </button>
-                      )}
-                    </div>
-                    <p className="font-mono text-sm break-all text-gray-900">
-                      {artwork.creator_address || "N/A"}
-                    </p>
-                    {artwork.creator_address && (
-                      <a
-                        href={`https://sepolia.etherscan.io/address/${artwork.creator_address}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center text-sm text-purple-600 hover:text-purple-800 mt-2"
-                      >
-                        View on Etherscan{" "}
-                        <ExternalLink className="w-4 h-4 ml-1" />
-                      </a>
+                    {/* ✅ For PayPal artworks, show name and email */}
+                    {artwork.payment_method === "paypal" && (artwork.creator_name || artwork.creator_email) ? (
+                      <>
+                        {artwork.creator_name && (
+                          <div className="mb-3">
+                            <span className="text-sm text-gray-600">Name</span>
+                            <p className="text-sm font-medium text-gray-900 mt-1">{artwork.creator_name}</p>
+                          </div>
+                        )}
+                        {artwork.creator_email && (
+                          <div className="mb-3">
+                            <span className="text-sm text-gray-600">Email</span>
+                            <div className="flex items-center justify-between mt-1">
+                              <p className="text-sm text-gray-900">{artwork.creator_email}</p>
+                              <button
+                                onClick={() => copyToClipboard(artwork.creator_email)}
+                                className="text-gray-400 hover:text-gray-600 transition-colors"
+                                title="Copy email"
+                              >
+                                <Copy className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        {/* For crypto artworks, show wallet address */}
+                        <div className="flex justify-between items-center mb-2">
+                          <span className="text-sm text-gray-600">
+                            Wallet Address
+                          </span>
+                          {artwork.creator_address && (
+                            <button
+                              onClick={() => copyToClipboard(artwork.creator_address)}
+                              className="text-gray-400 hover:text-gray-600 transition-colors"
+                              title="Copy address"
+                            >
+                              <Copy className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                        <p className="font-mono text-sm break-all text-gray-900">
+                          {artwork.creator_address || "N/A"}
+                        </p>
+                        {artwork.creator_address && (
+                          <a
+                            href={`https://sepolia.etherscan.io/address/${artwork.creator_address}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center text-sm text-purple-600 hover:text-purple-800 mt-2"
+                          >
+                            View on Etherscan{" "}
+                            <ExternalLink className="w-4 h-4 ml-1" />
+                          </a>
+                        )}
+                      </>
                     )}
                   </div>
                 </div>
@@ -414,38 +582,73 @@ const ArtworkDetail = () => {
                     Current Owner
                   </h3>
                   <div className="bg-gray-50 rounded-lg p-4">
-                    <div className="flex justify-between items-center mb-2">
-                      <span className="text-sm text-gray-600">
-                        Wallet Address
-                      </span>
-                      {artwork.owner_address && (
-                        <button
-                          onClick={() => copyToClipboard(artwork.owner_address)}
-                          className="text-gray-400 hover:text-gray-600 transition-colors"
-                          title="Copy address"
-                        >
-                          <Copy className="w-4 h-4" />
-                        </button>
-                      )}
-                    </div>
-                    <p className="font-mono text-sm break-all text-gray-900">
-                      {artwork.owner_address || "N/A"}
-                    </p>
-                    {isOwner && (
-                      <p className="text-sm text-blue-600 font-medium mt-2">
-                        This is your artwork
-                      </p>
-                    )}
-                    {artwork.owner_address && (
-                      <a
-                        href={`https://sepolia.etherscan.io/address/${artwork.owner_address}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center text-sm text-purple-600 hover:text-purple-800 mt-2"
-                      >
-                        View on Etherscan{" "}
-                        <ExternalLink className="w-4 h-4 ml-1" />
-                      </a>
+                    {/* ✅ For PayPal artworks, show name and email */}
+                    {artwork.payment_method === "paypal" && (artwork.owner_name || artwork.owner_email) ? (
+                      <>
+                        {artwork.owner_name && (
+                          <div className="mb-3">
+                            <span className="text-sm text-gray-600">Name</span>
+                            <p className="text-sm font-medium text-gray-900 mt-1">{artwork.owner_name}</p>
+                          </div>
+                        )}
+                        {artwork.owner_email && (
+                          <div className="mb-3">
+                            <span className="text-sm text-gray-600">Email</span>
+                            <div className="flex items-center justify-between mt-1">
+                              <p className="text-sm text-gray-900">{artwork.owner_email}</p>
+                              <button
+                                onClick={() => copyToClipboard(artwork.owner_email)}
+                                className="text-gray-400 hover:text-gray-600 transition-colors"
+                                title="Copy email"
+                              >
+                                <Copy className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                        {isOwner && (
+                          <p className="text-sm text-blue-600 font-medium mt-2">
+                            This is your artwork
+                          </p>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        {/* For crypto artworks, show wallet address */}
+                        <div className="flex justify-between items-center mb-2">
+                          <span className="text-sm text-gray-600">
+                            Wallet Address
+                          </span>
+                          {artwork.owner_address && (
+                            <button
+                              onClick={() => copyToClipboard(artwork.owner_address)}
+                              className="text-gray-400 hover:text-gray-600 transition-colors"
+                              title="Copy address"
+                            >
+                              <Copy className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                        <p className="font-mono text-sm break-all text-gray-900">
+                          {artwork.owner_address || "N/A"}
+                        </p>
+                        {isOwner && (
+                          <p className="text-sm text-blue-600 font-medium mt-2">
+                            This is your artwork
+                          </p>
+                        )}
+                        {artwork.owner_address && (
+                          <a
+                            href={`https://sepolia.etherscan.io/address/${artwork.owner_address}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center text-sm text-purple-600 hover:text-purple-800 mt-2"
+                          >
+                            View on Etherscan{" "}
+                            <ExternalLink className="w-4 h-4 ml-1" />
+                          </a>
+                        )}
+                      </>
                     )}
                   </div>
                 </div>

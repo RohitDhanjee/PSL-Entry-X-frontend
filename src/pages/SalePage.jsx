@@ -53,6 +53,23 @@ const SalePage = () => {
     }
   }, [tokenId]);
 
+  // ✅ Set payment method based on artwork type
+  useEffect(() => {
+    if (artwork) {
+      const artworkPaymentMethod = artwork.payment_method || "crypto";
+      
+      // If artwork is crypto, only allow crypto payment
+      if (artworkPaymentMethod === "crypto") {
+        setPaymentMethod("crypto");
+      }
+      
+      // If artwork is PayPal, only allow PayPal payment
+      if (artworkPaymentMethod === "paypal") {
+        setPaymentMethod("paypal");
+      }
+    }
+  }, [artwork]);
+
   // Calculate simulation whenever artwork data changes
   useEffect(() => {
     if (artwork && blockchainInfo) {
@@ -60,26 +77,33 @@ const SalePage = () => {
     }
   }, [artwork, blockchainInfo, paymentMethod]);
 
-  // Check if current user is the owner
+  // ✅ Check if current user is the owner (for both crypto and PayPal artworks)
   useEffect(() => {
-    if (!loading && blockchainInfo && artwork) {
-      // Check if blockchainInfo has valid owner data
-      const hasValidOwner =
+    if (!loading && artwork) {
+      // ✅ Check for crypto artworks (owner_address)
+      const isCryptoOwner =
+        account && 
+        artwork.owner_address && 
+        account.toLowerCase() === artwork.owner_address.toLowerCase();
+      
+      // ✅ Check for PayPal artworks (owner_id) - use trimmed string comparison
+      const isPayPalOwner = 
+        userIdentifier && 
+        artwork.owner_id && 
+        String(userIdentifier).trim() === String(artwork.owner_id).trim();
+      
+      // ✅ Also check blockchainInfo for crypto artworks (if available)
+      const isBlockchainOwner = 
+        blockchainInfo &&
         blockchainInfo.owner &&
         blockchainInfo.owner !== "Unknown" &&
-        blockchainInfo.owner !== "0x0000000000000000000000000000000000000000";
+        blockchainInfo.owner !== "0x0000000000000000000000000000000000000000" &&
+        account &&
+        account.toLowerCase() === blockchainInfo.owner.toLowerCase();
 
-      if (!hasValidOwner) {
-        console.warn("Blockchain info has invalid owner data");
-        return;
-      }
-
-      // Check for both crypto and PayPal users
-      const isCryptoOwner =
-        account && account.toLowerCase() === blockchainInfo.owner.toLowerCase();
-      const isPayPalOwner = userIdentifier === artwork?.owner_id;
-
-      if (isCryptoOwner || isPayPalOwner) {
+      if (isCryptoOwner || isPayPalOwner || isBlockchainOwner) {
+        console.log("✅ User is the owner, redirecting to artwork detail page");
+        toast.info("This is your artwork. You cannot purchase your own artwork.");
         navigate(`/artwork/${tokenId}`);
       }
     }
@@ -171,11 +195,12 @@ const SalePage = () => {
     // Handle missing royalty_percentage
     const royaltyRate = (blockchainInfo.royalty_percentage || 0) / 10000;
 
-    // Handle missing owner/creator addresses
-    const creatorAddress = artwork.creator_address || "unknown";
-    const ownerAddress = blockchainInfo.owner || "unknown";
+    // ✅ Handle missing owner/creator addresses (for PayPal artworks)
+    const creatorAddress = artwork.creator_address || artwork.creator_id || "unknown";
+    const ownerAddress = blockchainInfo.owner || artwork.owner_id || "unknown";
 
-    const isPrimarySale =
+    // ✅ Safe comparison (handle null/undefined)
+    const isPrimarySale = creatorAddress && ownerAddress && 
       creatorAddress.toLowerCase() === ownerAddress.toLowerCase();
 
     let platformFee = price * platformFeeRate;
@@ -567,10 +592,16 @@ const SalePage = () => {
 
         console.log("📤 Sending PayPal request:", requestData);
 
+        // ✅ Get seller address (for PayPal, use owner_id, for crypto use blockchain owner)
+        // For PayPal, backend will use artwork.owner_id directly, so we can pass a placeholder
+        const sellerAddress = artwork.payment_method === "paypal" 
+          ? (artwork.owner_id || artwork.creator_id || 'paypal_user')  // ✅ Use creator_id as fallback
+          : (blockchainInfo?.owner || artwork.owner_address || 'unknown');
+
         const prepareResponse = await artworksAPI.prepareSaleTransaction({
           token_id: parseInt(tokenId),
-          buyer_address: user?.wallet_address || user?.email || 'paypal_user',
-          seller_address: blockchainInfo.owner,
+          buyer_address: user?.wallet_address || user?.email || userIdentifier || 'paypal_user',
+          seller_address: sellerAddress,
           payment_method: "paypal",
           sale_price: priceUSD  // ✅ ADD THIS
         });
@@ -657,14 +688,24 @@ const SalePage = () => {
       }
     }
 
-    // Validate blockchain data before purchase
-    if (
-      !blockchainInfo ||
-      !blockchainInfo.owner ||
-      blockchainInfo.owner === "Unknown"
-    ) {
-      toast.error("Cannot process purchase: Invalid owner information");
-      return;
+    // ✅ Validate blockchain data before purchase (handle PayPal artworks)
+    // For PayPal artworks, owner might be in artwork.owner_id instead of blockchainInfo.owner
+    if (paymentMethod === "paypal") {
+      // PayPal artworks: check owner_id instead
+      if (!artwork || !artwork.owner_id) {
+        toast.error("Cannot process purchase: Invalid owner information");
+        return;
+      }
+    } else {
+      // Crypto artworks: check blockchain owner
+      if (
+        !blockchainInfo ||
+        !blockchainInfo.owner ||
+        blockchainInfo.owner === "Unknown"
+      ) {
+        toast.error("Cannot process purchase: Invalid owner information");
+        return;
+      }
     }
 
     // Use artwork price
@@ -1042,6 +1083,33 @@ const SalePage = () => {
         </div>
       )}
 
+      {/* ✅ Payment Method Restriction Message */}
+      {artwork && (
+        <div className={`mb-6 rounded-lg p-4 ${
+          artwork.payment_method === "crypto"
+            ? "bg-blue-50 border border-blue-200"
+            : "bg-green-50 border border-green-200"
+        }`}>
+          <div className="flex items-center">
+            {artwork.payment_method === "crypto" ? (
+              <>
+                <Wallet className="w-5 h-5 text-blue-600 mr-2" />
+                <p className="text-blue-800 text-sm font-medium">
+                  This artwork is registered on blockchain. Crypto payment required.
+                </p>
+              </>
+            ) : (
+              <>
+                <CreditCard className="w-5 h-5 text-green-600 mr-2" />
+                <p className="text-green-800 text-sm font-medium">
+                  This artwork is registered via PayPal. PayPal payment required.
+                </p>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
         {/* Artwork Details */}
         <div className="bg-white rounded-lg shadow-md overflow-hidden">
@@ -1067,16 +1135,40 @@ const SalePage = () => {
             <div className="space-y-3">
               <div className="flex justify-between items-center">
                 <span className="text-sm text-gray-500">Creator</span>
-                <span className="text-sm font-mono text-gray-900">
-                  {formatAddress(artwork.creator_address)}
-                </span>
+                <div className="text-right">
+                  {/* ✅ For PayPal artworks, show name/email; for crypto, show address */}
+                  {artwork.payment_method === "paypal" && (artwork.creator_name || artwork.creator_email) ? (
+                    <div className="text-sm text-gray-900">
+                      {artwork.creator_name && <div className="font-medium">{artwork.creator_name}</div>}
+                      {artwork.creator_email && <div className="text-xs text-gray-500">{artwork.creator_email}</div>}
+                    </div>
+                  ) : (
+                    <span className="text-sm font-mono text-gray-900">
+                      {artwork.creator_address 
+                        ? formatAddress(artwork.creator_address)
+                        : artwork.creator_id || "N/A"}
+                    </span>
+                  )}
+                </div>
               </div>
 
               <div className="flex justify-between items-center">
                 <span className="text-sm text-gray-500">Current Owner</span>
-                <span className="text-sm font-mono text-gray-900">
-                  {formatAddress(blockchainInfo.owner)}
-                </span>
+                <div className="text-right">
+                  {/* ✅ For PayPal artworks, show name/email; for crypto, show address */}
+                  {artwork.payment_method === "paypal" && (artwork.owner_name || artwork.owner_email) ? (
+                    <div className="text-sm text-gray-900">
+                      {artwork.owner_name && <div className="font-medium">{artwork.owner_name}</div>}
+                      {artwork.owner_email && <div className="text-xs text-gray-500">{artwork.owner_email}</div>}
+                    </div>
+                  ) : (
+                    <span className="text-sm font-mono text-gray-900">
+                      {blockchainInfo.owner && blockchainInfo.owner !== "Unknown"
+                        ? formatAddress(blockchainInfo.owner)
+                        : artwork.owner_id || blockchainInfo.owner || "N/A"}
+                    </span>
+                  )}
+                </div>
               </div>
 
               <div className="flex justify-between items-center">
@@ -1096,14 +1188,20 @@ const SalePage = () => {
               <div className="flex justify-between items-center">
                 <span className="text-sm text-gray-500">Sale Type</span>
                 <span
-                  className={`text-sm px-2 py-1 rounded-full ${artwork.creator_address.toLowerCase() ===
-                    blockchainInfo.owner.toLowerCase()
+                  className={`text-sm px-2 py-1 rounded-full ${
+                    // ✅ Check if creator and owner are the same (handle null addresses)
+                    (artwork.creator_address && blockchainInfo.owner && 
+                     artwork.creator_address.toLowerCase() === blockchainInfo.owner.toLowerCase()) ||
+                    (artwork.creator_id && artwork.owner_id && 
+                     artwork.creator_id === artwork.owner_id)
                     ? "bg-blue-100 text-blue-800"
                     : "bg-green-100 text-green-800"
-                    }`}
+                  }`}
                 >
-                  {artwork.creator_address.toLowerCase() ===
-                    blockchainInfo.owner.toLowerCase()
+                  {(artwork.creator_address && blockchainInfo.owner && 
+                    artwork.creator_address.toLowerCase() === blockchainInfo.owner.toLowerCase()) ||
+                   (artwork.creator_id && artwork.owner_id && 
+                    artwork.creator_id === artwork.owner_id)
                     ? "Primary Sale"
                     : "Secondary Sale"}
                 </span>
@@ -1216,7 +1314,7 @@ const SalePage = () => {
                 <p className="text-sm text-gray-500 mt-1">
                   {paymentMethod === "crypto"
                     ? "Purchase on blockchain using MetaMask"
-                    : "Purchase using PayPal (no crypto wallet needed)"}
+                    : "Pay with PayPal - Direct checkout, no account needed"}
                 </p>
               </div>
 

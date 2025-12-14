@@ -14,22 +14,56 @@ const MyArtworks = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  // Get user identifier for API calls
-  const userIdentifier = UserIdentifier.getUserIdentifier(user);
-
   // Fetch user artworks
   useEffect(() => {
     if (!isAuthenticated) return;
+
+    // ✅ Get user identifier with fallback to JWT token (inside useEffect to access latest user state)
+    const getUserIdentifierWithFallback = () => {
+      // Try UserIdentifier first
+      const identifier = UserIdentifier.getUserIdentifier(user);
+      if (identifier) {
+        return identifier;
+      }
+      
+      // ✅ Fallback: Extract from JWT token
+      const token = localStorage.getItem('token') || sessionStorage.getItem('token');
+      if (token) {
+        try {
+          const payload = JSON.parse(atob(token.split('.')[1]));
+          const userIdFromToken = payload.userId || payload.user_id || payload.sub || payload.id;
+          if (userIdFromToken) {
+            console.log('✅ Using user ID from JWT token:', userIdFromToken);
+            return String(userIdFromToken);
+          }
+        } catch (error) {
+          console.error('Error decoding token:', error);
+        }
+      }
+      
+      return null;
+    };
 
     const fetchArtworks = async () => {
       setIsLoading(true);
       setError(null);
 
       try {
+        // ✅ Get user identifier inside the async function
+        let userIdentifier = getUserIdentifierWithFallback();
+        
         console.log('🔄 Fetching artworks for user:', userIdentifier);
+        console.log('👤 User object:', user);
+        
+        // ✅ Wait a bit if user object is not loaded yet
+        if (!userIdentifier && user === null) {
+          console.log('⏳ Waiting for user data to load...');
+          await new Promise(resolve => setTimeout(resolve, 1000));
+          userIdentifier = getUserIdentifierWithFallback();
+        }
         
         if (!userIdentifier) {
-          throw new Error('User identifier not found');
+          throw new Error('User identifier not found. Please refresh the page.');
         }
         
         // Use the artworksAPI with user identifier
@@ -52,7 +86,7 @@ const MyArtworks = () => {
     };
 
     fetchArtworks();
-  }, [isAuthenticated, userIdentifier]);
+  }, [isAuthenticated, user]);
 
   // Helper function to format dates safely
   const formatDate = (dateString) => {
@@ -120,7 +154,7 @@ const MyArtworks = () => {
         </p>
         {/* Debug info - remove in production */}
         <p className="mt-2 text-xs text-gray-400">
-          User: {userIdentifier} ({UserIdentifier.isPayPalUser(user) ? 'PayPal' : 'Crypto'})
+          User: {UserIdentifier.getUserIdentifier(user) || 'Loading...'} ({UserIdentifier.isPayPalUser(user) ? 'PayPal' : 'Crypto'})
         </p>
       </div>
 
@@ -159,7 +193,7 @@ const MyArtworks = () => {
             return (
               <div
                 key={artwork.id || artwork.token_id}
-                className="bg-white rounded-lg shadow-md overflow-hidden border border-gray-200 hover:shadow-lg transition-shadow"
+                className="relative bg-white rounded-lg shadow-md overflow-hidden border border-gray-200 hover:shadow-lg transition-shadow"
               >
                 <div className="bg-gray-100 h-48 flex items-center justify-center">
                   {ipfsUri ? (

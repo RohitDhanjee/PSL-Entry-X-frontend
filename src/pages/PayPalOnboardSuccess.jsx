@@ -12,26 +12,50 @@ const PayPalOnboardSuccess = () => {
   
   useEffect(() => {
     if (processed) return; // ✅ Prevent duplicate calls
+    
     const handleOnboardingComplete = async () => {
-      const merchantId = searchParams.get('merchantIdInPayPal') || searchParams.get('merchant_id');
+      // ✅ Try multiple query parameter names
+      const merchantId = searchParams.get('merchantIdInPayPal') || 
+                        searchParams.get('merchantId') || 
+                        searchParams.get('merchant_id');
+      
+      console.log('🔍 Onboarding callback - Merchant ID:', merchantId);
+      console.log('🔍 All search params:', Object.fromEntries(searchParams.entries()));
       
       if (merchantId) {
         setProcessed(true); // ✅ Mark as processed
-        // Connect the PayPal account
-        const result = await connectPayPal(merchantId);
         
-        if (result && !result.error) {
-          toast.success('PayPal account connected successfully!');
-          // Redirect to dashboard after 2 seconds
-          setTimeout(() => {
-            navigate('/dashboard');
-          }, 2000);
-        } else {
+        try {
+          // ✅ Connect the PayPal account (saves merchant_id to user)
+          const result = await connectPayPal(merchantId);
+          
+          if (result && !result.error) {
+            toast.success('PayPal account connected successfully!');
+            // ✅ Redirect to dashboard after 2 seconds
+            setTimeout(() => {
+              navigate('/dashboard');
+            }, 2000);
+          } else {
+            const errorMsg = result?.error || 'Unknown error';
+            console.error('❌ PayPal connection failed:', errorMsg);
+            toast.error(`Failed to link PayPal account: ${errorMsg}`);
+            setTimeout(() => {
+              navigate('/dashboard');
+            }, 3000);
+          }
+        } catch (error) {
+          console.error('❌ Error connecting PayPal:', error);
           toast.error('Failed to link PayPal account');
           setTimeout(() => {
             navigate('/dashboard');
-          }, 2000);
+          }, 3000);
         }
+      } else {
+        console.warn('⚠️ No merchant ID found in callback URL');
+        toast.error('Merchant ID not found. Please try onboarding again.');
+        setTimeout(() => {
+          navigate('/dashboard');
+        }, 3000);
       }
     };
 

@@ -13,6 +13,8 @@ import {
   Sparkles,
   History,
   TrendingUp,
+  Wallet,
+  CreditCard,
 } from "lucide-react";
 import LoadingSpinner from "../components/common/LoadingSpinner";
 import IPFSImage from "../components/common/IPFSImage";
@@ -20,11 +22,19 @@ import toast from "react-hot-toast";
 import { CurrencyConverter } from "../utils/currencyUtils"; // Moved this import up
 
 // ArtworkCard component definition - moved before Explorer component
-const ArtworkCard = ({ artwork, currentAccount, isRecommended }) => {
-  const isOwner =
+const ArtworkCard = ({ artwork, currentAccount, isRecommended, currentUserId }) => {
+  // ✅ Check ownership for both crypto (owner_address) and PayPal (owner_id) artworks
+  const isCryptoOwner = 
     currentAccount &&
     artwork.owner_address &&
     currentAccount.toLowerCase() === artwork.owner_address.toLowerCase();
+  
+  const isPayPalOwner = 
+    currentUserId &&
+    artwork.owner_id &&
+    String(currentUserId).trim() === String(artwork.owner_id).trim();
+  
+  const isOwner = isCryptoOwner || isPayPalOwner;
 
   const getImageUrl = () => {
     if (artwork.image_url) return artwork.image_url;
@@ -56,11 +66,33 @@ const ArtworkCard = ({ artwork, currentAccount, isRecommended }) => {
 
   const imageUrl = getImageUrl();
 
+  // ✅ Add payment method badge
+  const getPaymentBadge = () => {
+    if (artwork.payment_method === "paypal") {
+      return (
+        <span className="absolute top-2 right-2 bg-green-500 text-white text-xs px-2 py-1 rounded flex items-center gap-1 z-10">
+          <CreditCard className="w-3 h-3" />
+          PayPal
+        </span>
+      );
+    }
+    if (artwork.payment_method === "crypto" || !artwork.payment_method) {
+      return (
+        <span className="absolute top-2 right-2 bg-blue-500 text-white text-xs px-2 py-1 rounded flex items-center gap-1 z-10">
+          <Wallet className="w-3 h-3" />
+          Crypto
+        </span>
+      );
+    }
+    return null;
+  };
+
   return (
     <div className="bg-white rounded-lg shadow-md overflow-hidden border border-gray-200 hover:shadow-xl transition-all relative">
+      {getPaymentBadge()}
       {/* Recommended Badge */}
       {isRecommended && (
-        <div className="absolute top-3 right-3 z-20">
+        <div className="absolute top-3 right-3 z-20" style={{ top: artwork.payment_method ? '3.5rem' : '0.75rem' }}>
           <div className="bg-gradient-to-r from-purple-600 to-purple-700 text-white px-3 py-1.5 rounded-full text-xs font-bold flex items-center shadow-lg border-2 border-white">
             <Sparkles className="w-3.5 h-3.5 mr-1.5 animate-pulse" />
             FOR YOU
@@ -109,8 +141,9 @@ const ArtworkCard = ({ artwork, currentAccount, isRecommended }) => {
           <div className="text-center flex-1">
             <p className="text-xs text-gray-500">Creator</p>
             <p className="text-sm font-mono">
-              {artwork.creator_address?.substring(0, 6)}...
-              {artwork.creator_address?.substring(38)}
+              {artwork.creator_address 
+                ? `${artwork.creator_address.substring(0, 6)}...${artwork.creator_address.substring(38)}`
+                : artwork.creator_id || "N/A"}
             </p>
           </div>
           
@@ -140,7 +173,11 @@ const ArtworkCard = ({ artwork, currentAccount, isRecommended }) => {
             View details <ArrowRight className="w-4 h-4 ml-1" />
           </Link>
 
-          {!isOwner && (
+          {isOwner ? (
+            <div className="inline-flex items-center justify-center px-3 py-2 text-sm font-medium text-blue-700 bg-blue-100 border border-blue-300 rounded-lg">
+              This is your artwork
+            </div>
+          ) : (
             <>
               <Link
                 to={`/sale/${artwork.token_id}`}
@@ -190,6 +227,10 @@ const Explorer = () => {
   const [hasRecommendations, setHasRecommendations] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
   const [recommendationAttempts, setRecommendationAttempts] = useState(0);
+  
+  // ✅ Payment method filter state
+  const [activePaymentFilter, setActivePaymentFilter] = useState("all"); // "all", "crypto", "paypal"
+  const [artworkCounts, setArtworkCounts] = useState({ total: 0, crypto: 0, paypal: 0 });
 
   // Helper to extract user ID from various sources
   const getEffectiveUserId = () => {
@@ -231,9 +272,30 @@ const Explorer = () => {
   };
 
   // Fetch all artworks
+  // ✅ Fetch artwork counts
+  const fetchArtworkCounts = async () => {
+    try {
+      console.log("🔄 Fetching artwork counts...");
+      const counts = await artworksAPI.getCounts();
+      console.log("✅ Artwork counts received:", counts);
+      setArtworkCounts(counts);
+      return counts;
+    } catch (error) {
+      console.error("❌ Error fetching artwork counts:", error);
+      toast.error("Failed to load artwork counts");
+      return { total: 0, crypto: 0, paypal: 0 };
+    }
+  };
+
   const fetchAllArtworks = async () => {
     try {
-      const response = await artworksAPI.getAll({ page: 1, size: 100 });
+      // ✅ Add payment_method filter
+      const params = { page: 1, size: 100 };
+      if (activePaymentFilter !== "all") {
+        params.payment_method = activePaymentFilter;
+      }
+      
+      const response = await artworksAPI.getAll(params);
       const artworks = response.data || response.artworks || [];
       setAllArtworks(artworks);
       return artworks;
@@ -483,6 +545,9 @@ const Explorer = () => {
         setRetryCount(prev => prev + 1);
       }
       
+      // ✅ Fetch artwork counts
+      await fetchArtworkCounts();
+      
       // Fetch all artworks
       const artworks = await fetchAllArtworks();
       console.log(`📚 Fetched ${artworks.length} total artworks`);
@@ -515,7 +580,7 @@ const Explorer = () => {
     };
 
     initializeExplorer();
-  }, [user?.id, isAuthenticated, account, retryCount]);
+  }, [user?.id, isAuthenticated, account, retryCount, activePaymentFilter]); // ✅ Add activePaymentFilter dependency
 
   // Retry recommendations if needed
   useEffect(() => {
@@ -642,6 +707,44 @@ const Explorer = () => {
         </div>
       </div>
 
+      {/* ✅ Payment Method Filter Buttons */}
+      <div className="max-w-7xl mx-auto px-6 py-6">
+        <div className="flex flex-wrap gap-3 justify-center">
+          <button
+            onClick={() => setActivePaymentFilter("all")}
+            className={`px-6 py-2 rounded-lg font-medium transition-all ${
+              activePaymentFilter === "all"
+                ? "bg-purple-600 text-white shadow-md"
+                : "bg-gray-200 text-gray-700 hover:bg-gray-300"
+            }`}
+          >
+            All {artworkCounts.total > 0 ? `(${artworkCounts.total})` : ''}
+          </button>
+          <button
+            onClick={() => setActivePaymentFilter("crypto")}
+            className={`px-6 py-2 rounded-lg font-medium transition-all flex items-center gap-2 ${
+              activePaymentFilter === "crypto"
+                ? "bg-purple-600 text-white shadow-md"
+                : "bg-gray-200 text-gray-700 hover:bg-gray-300"
+            }`}
+          >
+            <Wallet className="w-4 h-4" />
+            Crypto {artworkCounts.crypto > 0 ? `(${artworkCounts.crypto})` : ''}
+          </button>
+          <button
+            onClick={() => setActivePaymentFilter("paypal")}
+            className={`px-6 py-2 rounded-lg font-medium transition-all flex items-center gap-2 ${
+              activePaymentFilter === "paypal"
+                ? "bg-purple-600 text-white shadow-md"
+                : "bg-gray-200 text-gray-700 hover:bg-gray-300"
+            }`}
+          >
+            <CreditCard className="w-4 h-4" />
+            PayPal {artworkCounts.paypal > 0 ? `(${artworkCounts.paypal})` : ''}
+          </button>
+        </div>
+      </div>
+
       {/* Recommendations Info Banner */}
       {hasRecommendations && viewMode === "unified" && (
         <div className="max-w-6xl mx-auto px-6 -mt-2 mb-4">
@@ -735,6 +838,7 @@ const Explorer = () => {
                   artwork={artwork}
                   currentAccount={account}
                   isRecommended={isRecommended(artwork._id || artwork.id)}
+                  currentUserId={getEffectiveUserId()}
                 />
               </div>
             ))}

@@ -3,7 +3,6 @@ import { Menu, X } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Button } from "@mui/material";
 import WalletButton from "./WalletButton";
-import PayPalButton from "./PaypalButton";
 import { useAuth } from "../context/AuthContext";
 import { useWeb3 } from "../context/Web3Context";
 
@@ -130,8 +129,6 @@ const Navbar = () => {
               {shouldShowWalletButton && <WalletButton />}
             </div>
 
-            {isAuthenticated && <PayPalButton />}
-
             {isAuthenticated ? (
               <div
                 style={{ display: "flex", alignItems: "center", gap: "8px" }}
@@ -239,12 +236,6 @@ const Navbar = () => {
             {shouldShowWalletButton && (
               <div className="py-2">
                 <WalletButton />
-              </div>
-            )}
-
-            {isAuthenticated && (
-              <div className="py-2">
-                <PayPalButton />
               </div>
             )}
 

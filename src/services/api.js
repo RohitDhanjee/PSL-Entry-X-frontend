@@ -683,6 +683,13 @@ export const artworksAPI = {
       })
       .catch((error) => handleApiError(error, "Fetch artworks")),
 
+  // ✅ Get artwork counts by payment method
+  getCounts: () =>
+    api
+      .get("/artwork/counts")
+      .then((res) => res.data)
+      .catch((error) => handleApiError(error, "Get artwork counts")),
+
   getById: (tokenId) =>
     api
       .get(`/artwork/${tokenId}`)

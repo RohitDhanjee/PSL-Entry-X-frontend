@@ -100,6 +100,9 @@ const GoogleLoginButton = ({ onSuccess, onError, disabled = false, text = "Conti
   useEffect(() => {
     const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID;
     
+    // Debug: Log the client ID being used
+    console.log('🔍 Google Client ID from env:', clientId);
+    
     if (!clientId) {
       console.error('❌ Google Client ID not configured');
       return;

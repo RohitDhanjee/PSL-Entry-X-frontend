@@ -92,10 +92,10 @@ const PayPalButton = () => {
           <CheckCircle className="w-4 h-4 text-blue-600" />
           <div className="flex flex-col">
             <span className="text-xs text-gray-700 font-medium">
-              PayPal Connected
+              PayPal Payouts Enabled
             </span>
             <span className="text-xs text-gray-500">
-              {user.paypal_merchant_id?.substring(0, 10)}...
+              Faster payouts active
             </span>
           </div>
         </div>
@@ -121,7 +121,7 @@ const PayPalButton = () => {
       startIcon={<CreditCard />}
       size="small"
     >
-      {onboarding ? "Connecting..." : "Connect PayPal"}
+      {onboarding ? "Connecting..." : "Enable PayPal Payouts"}
     </Button>
   );
 };

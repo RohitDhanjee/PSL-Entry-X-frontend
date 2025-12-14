@@ -812,17 +812,14 @@ const UploadArtworks = () => {
         }
       }
 
-      // Handle PayPal response
+      // ✅ PHASE 2 FIX: Handle PayPal response - No onboarding needed
       if (preparation.payment_method === "paypal") {
-        if (preparation.status === "onboarding_required") {
-          // Redirect to PayPal onboarding
-          window.location.href = preparation.onboarding_url;
+        // Direct PayPal checkout - no onboarding required
+        if (preparation.order_data?.approval_url) {
+          window.location.href = preparation.order_data.approval_url;
           return;
         }
-
-        // Redirect to PayPal for payment
-        window.location.href = preparation.order_data.approval_url;
-        return;
+        throw new Error("PayPal approval URL not provided");
       }
 
       // Handle MetaMask flow (existing code)
@@ -1370,7 +1367,7 @@ const UploadArtworks = () => {
         <p className="mt-1 text-xs text-gray-500">
           {paymentMethod === "crypto"
             ? "Register on blockchain using MetaMask (requires ETH for gas fees)"
-            : "Register using PayPal (no crypto wallet needed)"}
+            : "Pay with PayPal - Direct checkout, no account needed"}
         </p>
       </div>
 

@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { Shield, Lock, Smartphone, Key, AlertCircle, CheckCircle } from 'lucide-react';
+import { Shield, Lock, Smartphone, Key, AlertCircle, CheckCircle, CreditCard } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { authAPI } from '../../services/api';
 import toast from 'react-hot-toast';
 import ChangePasswordModal from './ChangePasswordModal';
 import TwoFactorAuth from './TwoFactorAuth';
+import PayPalButton from '../PaypalButton';
 
 const SecuritySettings = () => {
     console.log('🔄 SecuritySettings component rendered');
@@ -335,11 +336,69 @@ const SecuritySettings = () => {
                                     </div>
                                 )}
                             </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                {/* ✅ PHASE 2: PayPal Payouts Card - Optional for sellers */}
+                <div className="bg-white rounded-xl shadow-md border border-gray-200 overflow-hidden">
+                    <div className="p-6">
+                        <div className="flex items-start justify-between">
+                            <div className="flex items-start gap-4">
+                                <div className="p-3 bg-yellow-100 rounded-lg">
+                                    <CreditCard className="w-6 h-6 text-yellow-600" />
+                                </div>
+                                <div className="flex-1">
+                                    <h3 className="text-lg font-semibold text-gray-900 mb-1">
+                                        PayPal Payouts (Optional)
+                                    </h3>
+                                    <p className="text-sm text-gray-600 mb-3">
+                                        Enable PayPal payouts for faster payment processing. Without this, payments will be sent to your email.
+                                    </p>
+                                    <div className="flex items-center gap-2">
+                                        {user?.paypal_merchant_id && user?.paypal_onboarded ? (
+                                            <>
+                                                <CheckCircle className="w-4 h-4 text-green-600" />
+                                                <span className="text-sm font-medium text-green-600">
+                                                    Enabled - Faster payouts active
+                                                </span>
+                                            </>
+                                        ) : (
+                                            <>
+                                                <AlertCircle className="w-4 h-4 text-gray-400" />
+                                                <span className="text-sm font-medium text-gray-500">
+                                                    Not enabled - Email payouts will be used
+                                                </span>
+                                            </>
+                                        )}
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* PayPal Button */}
+                        <div className="mt-4">
+                            <PayPalButton />
+                        </div>
+
+                        {/* Info Box */}
+                        <div className="mt-4 p-4 bg-blue-50 border border-blue-200 rounded-lg">
+                            <div className="flex gap-3">
+                                <AlertCircle className="w-5 h-5 text-blue-600 flex-shrink-0 mt-0.5" />
+                                <div className="text-sm text-blue-800">
+                                    <p className="font-medium mb-1">Why enable PayPal payouts?</p>
+                                    <ul className="list-disc list-inside space-y-1 text-blue-700">
+                                        <li>Faster payment processing (merchant ID optimization)</li>
+                                        <li>Optional feature - email payouts work without this</li>
+                                        <li>Only needed if you want optimized payout speed</li>
+                                    </ul>
+                                </div>
+                            </div>
                         </div>
                     </div>
                 </div>
             </div>
-        </div>
 
             {/* Modals */ }
     {
