@@ -62,7 +62,7 @@ const SalePage = () => {
         const baseURL = import.meta.env.VITE_BASE_URL_BACKEND;
         
         // 👇 VERIFY THIS: Change '/settings/platform-fee' to your actual backend endpoint
-        const response = await axios.get(`${baseURL}/settings/platform-fee`);
+        const response = await axios.get(`${baseURL}/artwork/settings/platform-fee`);
         
         // Handle different possible response structures
         // Assuming backend returns something like { "value": 2.5 } or { "fee": 2.5 }
