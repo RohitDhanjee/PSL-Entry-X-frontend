@@ -23,6 +23,7 @@ import AdminHome from '../pages/dashboard/AdminDash/AdminHome'
 import ControlArtworks from '../pages/dashboard/AdminDash/ControlArtworks'
 import UsersManagement from '../pages/dashboard/AdminDash/UserManagement'
 import AdminManagement from '../pages/dashboard/AdminDash/AdminManagement'
+import AdminSettings from '../pages/dashboard/AdminDash/AdminSettings'
 import LicensesPage from '../pages/LicensesPage';
 import PayPalOnboardSuccess from '../pages/PayPalOnboardSuccess.jsx'
 import ScrollRestore from '../components/ScrollRestore'
@@ -91,6 +92,7 @@ const AppRoutes = () => {
                         <Route path="control" element={<ControlArtworks />} />
                         <Route path="users" element={<UsersManagement />} />
                         <Route path="admin-management" element={<AdminManagement />} />
+                        <Route path="settings" element={<AdminSettings />} />
                     </Route>
                 </Route>
             </Routes>
