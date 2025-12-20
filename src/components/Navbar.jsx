@@ -37,7 +37,6 @@ const Navbar = () => {
   // Show wallet button condition: user is authenticated OR wallet is connected
   const shouldShowWalletButton = isAuthenticated || connected;
 
-  // Don't render anything until auth is initialized
   if (!isInitialized) {
     return (
       <nav className="bg-white shadow-sm sticky top-0 z-50 py-2">
@@ -127,10 +126,12 @@ const Navbar = () => {
           <div className="hidden md:flex md:items-center md:space-x-4">
             {/* Wrap wallet button so dropdown shows on top */}
             <div className="relative z-[9999]">
-              {shouldShowWalletButton && <WalletButton />}
+              {/* ✅ Removed shouldShowWalletButton check */}
+              <WalletButton />
             </div>
 
-            {isAuthenticated && <PayPalButton />}
+            {/* ✅ Removed isAuthenticated check */}
+            <PayPalButton />
 
             {isAuthenticated ? (
               <div
@@ -234,23 +235,18 @@ const Navbar = () => {
           </div>
 
           {/* Mobile Auth Buttons */}
-          <div className="pt-4 pb-3 border-t border-gray-200 px-4 space-y-2">
-            {/* Show WalletButton in mobile if authenticated OR connected */}
-            {shouldShowWalletButton && (
-              <div className="py-2">
-                <WalletButton />
-              </div>
-            )}
+        {/* ✅ Removed shouldShowWalletButton check */}
+            <div className="py-2">
+              <WalletButton />
+            </div>
 
-            {isAuthenticated && (
-              <div className="py-2">
-                <PayPalButton />
-              </div>
-            )}
+            {/* ✅ Removed isAuthenticated check */}
+            <div className="py-2">
+              <PayPalButton />
+            </div>
 
             {isAuthenticated ? (
               <>
-                // In Navbar.jsx, update the Dashboard link:
                 <Link
                   to="/dashboard"
                   style={{ textDecoration: "none" }}
@@ -285,7 +281,6 @@ const Navbar = () => {
                 </Button>
               </Link>
             )}
-          </div>
         </div>
       )}
     </nav>

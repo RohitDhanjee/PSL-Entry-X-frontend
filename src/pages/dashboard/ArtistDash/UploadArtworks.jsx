@@ -38,6 +38,7 @@ import { UserIdentifier, CurrencyConverter } from "../../../utils/currencyUtils"
 import LoadingSpinner from "../../../components/common/LoadingSpinner";
 import toast from "react-hot-toast";
 import imageCompression from "browser-image-compression";
+import { useSettings } from "../../../context/SettingsContext";
 
 // Import TensorFlow.js and BlazeFace
 import * as tf from "@tensorflow/tfjs";
@@ -114,6 +115,18 @@ const dataURLtoFile = (dataurl, filename) => {
 
 const UploadArtworks = () => {
   const navigate = useNavigate();
+  const { enableCrypto, enablePayPal, loading: settingsLoading } = useSettings();
+  // Automatically switch payment method based on what is enabled
+  useEffect(() => {
+    if (!settingsLoading) {
+      if (enableCrypto && !enablePayPal) {
+        setPaymentMethod("crypto");
+      } else if (!enableCrypto && enablePayPal) {
+        setPaymentMethod("paypal");
+      }
+    }
+  }, [enableCrypto, enablePayPal, settingsLoading]);
+
   const { account, sendTransaction, isCorrectNetwork } = useWeb3();
   const { isAuthenticated, isWalletConnected, user } = useAuth();
 
@@ -1462,15 +1475,30 @@ const UploadArtworks = () => {
 
       <div className="mb-6">
         <InputLabel htmlFor="payment-method">Payment Method *</InputLabel>
-        <select
-          id="payment-method"
-          value={paymentMethod}
-          onChange={(e) => setPaymentMethod(e.target.value)}
-          className="block w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-purple-500 focus:border-purple-500"
-        >
-          <option value="crypto">MetaMask (Crypto)</option>
-          <option value="paypal">PayPal</option>
-        </select>
+        
+        {/* 👇 REPLACED LOGIC START */}
+        {!enableCrypto && !enablePayPal ? (
+           <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-md text-sm flex items-center">
+             <AlertCircle className="w-4 h-4 mr-2" />
+             Uploads are currently disabled by the administrator.
+           </div>
+        ) : (
+          <select
+            id="payment-method"
+            value={paymentMethod}
+            onChange={(e) => setPaymentMethod(e.target.value)}
+            className="block w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-purple-500 focus:border-purple-500"
+          >
+            {enableCrypto && (
+              <option value="crypto">MetaMask (Crypto)</option>
+            )}
+            {enablePayPal && (
+              <option value="paypal">PayPal</option>
+            )}
+          </select>
+        )}
+        {/* 👆 REPLACED LOGIC END */}
+
         <p className="mt-1 text-xs text-gray-500">
           {paymentMethod === "crypto"
             ? "Register on blockchain using MetaMask (requires ETH for gas fees)"

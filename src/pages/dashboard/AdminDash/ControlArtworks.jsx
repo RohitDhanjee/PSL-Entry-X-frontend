@@ -4,8 +4,7 @@ import { CheckCircle, XCircle, Eye, Edit2 } from 'lucide-react'; // Added Edit2
 import axios from 'axios';
 
 const { Meta } = Card;
-//import { baseURL } from '../../../utils/backend_url'; 
-const baseURL = "http://127.0.0.1:8000//api/v1/admin";
+import { baseURL } from '../../../utils/backend_url'; 
 
 const ControlArtworks = () => {
   const [artworks, setArtworks] = useState([]);

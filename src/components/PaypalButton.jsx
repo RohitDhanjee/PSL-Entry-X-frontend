@@ -3,8 +3,11 @@ import { CreditCard, AlertCircle, CheckCircle } from 'lucide-react';
 import { Button } from "@mui/material";
 import toast from 'react-hot-toast';
 import { useAuth } from '../context/AuthContext';
+import { useSettings } from '../context/SettingsContext';
 
 const PayPalButton = () => {
+  const [onboarding, setOnboarding] = useState(false);
+  const { enablePayPal, loading: settingsLoading } = useSettings()
   const {
     isAuthenticated,
     isPayPalConnected,
@@ -14,7 +17,8 @@ const PayPalButton = () => {
     user
   } = useAuth();
 
-  const [onboarding, setOnboarding] = useState(false);
+  if (settingsLoading) return null;
+  if (!enablePayPal) return null;
 
   const handleConnectPayPal = async () => {
     if (!isAuthenticated) {
@@ -83,6 +87,7 @@ const PayPalButton = () => {
   if (!isAuthenticated) {
     return null;
   }
+
 
   // User is authenticated and PayPal is connected
   if (isPayPalConnected) {
