@@ -593,6 +593,22 @@ export const artworksAPI = {
     }
   },
 
+  delist: async (tokenId) => {
+    try {
+      const response = await api.post(`/artwork/${tokenId}/delist`);
+      return response.data;
+    } catch (error) {
+      handleApiError(error, "Delist artwork");
+    }
+  }, delist: async (tokenId) => {
+    try {
+      const response = await api.post(`/artwork/${tokenId}/delist`);
+      return response.data;
+    } catch (error) {
+      handleApiError(error, "Delist artwork");
+    }
+  },
+
   classifyAI: async (formData) => {
     try {
       const response = await api.post("/artwork/classify-ai", formData, {

@@ -17,6 +17,7 @@ import IPFSImage from "../components/common/IPFSImage";
 import { Button } from "@mui/material";
 import toast from "react-hot-toast";
 import Web3 from "web3";
+import axios from 'axios';
 
 const SalePage = () => {
   const { tokenId } = useParams();
@@ -32,6 +33,7 @@ const SalePage = () => {
     switchToSepolia,
   } = useWeb3();
   const { isAuthenticated, user } = useAuth();
+  const [platformFeeRate, setPlatformFeeRate] = useState(0.05);
 
   const [artwork, setArtwork] = useState(null);
   const [blockchainInfo, setBlockchainInfo] = useState(null);
@@ -52,6 +54,37 @@ const SalePage = () => {
       fetchArtworkData();
     }
   }, [tokenId]);
+
+  // Fetch dynamic platform fee
+  useEffect(() => {
+    const fetchPlatformFee = async () => {
+      try {
+        const baseURL = import.meta.env.VITE_BASE_URL_BACKEND;
+        
+        // 👇 VERIFY THIS: Change '/settings/platform-fee' to your actual backend endpoint
+        const response = await axios.get(`${baseURL}/artwork/settings/platform-fee`);
+        
+        // Handle different possible response structures
+        // Assuming backend returns something like { "value": 2.5 } or { "fee": 2.5 }
+        const feePercentage = response.data.value || response.data.fee || response.data.platform_fee;
+
+        if (feePercentage !== undefined && !isNaN(feePercentage)) {
+          // Convert percentage (e.g., 2.5) to decimal (0.025)
+          setPlatformFeeRate(parseFloat(feePercentage) / 100);
+          console.log(`Dynamic platform fee loaded: ${feePercentage}%`);
+        } else {
+            console.warn("Invalid fee format received, defaulting to 5%");
+            setPlatformFeeRate(0.05);
+        }
+
+      } catch (error) {
+        console.error("Failed to fetch platform fee, using default 5%", error);
+        setPlatformFeeRate(0.05); // Safe Fallback
+      }
+    };
+
+    fetchPlatformFee();
+  }, []);
 
   // ✅ Set payment method based on artwork type
   useEffect(() => {
@@ -75,7 +108,7 @@ const SalePage = () => {
     if (artwork && blockchainInfo) {
       calculateSaleSimulation();
     }
-  }, [artwork, blockchainInfo, paymentMethod]);
+  }, [artwork, blockchainInfo, paymentMethod, platformFeeRate]);
 
   // ✅ Check if current user is the owner (for both crypto and PayPal artworks)
   useEffect(() => {
@@ -190,7 +223,7 @@ const SalePage = () => {
       return;
     }
 
-    const platformFeeRate = 0.05; // 5% platform fee
+    //const platformFeeRate = 0.05; // 5% platform fee
 
     // Handle missing royalty_percentage
     const royaltyRate = (blockchainInfo.royalty_percentage || 0) / 10000;
@@ -1332,7 +1365,7 @@ const SalePage = () => {
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-gray-600">Platform Fee (5%):</span>
+                      <span className="text-gray-600">Platform Fee ({(platformFeeRate * 100).toFixed(2)}%):</span>
                       <span className="font-mono text-red-600">
                         -{formatSimValue(simulationResults.platformFee)}
                       </span>

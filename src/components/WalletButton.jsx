@@ -9,8 +9,10 @@ import { Button } from "@mui/material";
 import toast from "react-hot-toast";
 import { useWeb3 } from "../context/Web3Context";
 import { useAuth } from "../context/AuthContext";
+import { useSettings } from '../context/SettingsContext';
 
 const WalletButton = () => {
+  const { enableCrypto, loading: settingsLoading } = useSettings();
   const {
     connected,
     connecting,
@@ -30,6 +32,9 @@ const WalletButton = () => {
     loading,
     user,
   } = useAuth();
+
+  if (settingsLoading) return null;
+  if (!enableCrypto) return null;
 
   // ✅ Calculate isFullyConnected here
   const isFullyConnected = connected && 

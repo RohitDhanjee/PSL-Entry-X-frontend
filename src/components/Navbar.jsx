@@ -36,7 +36,6 @@ const Navbar = () => {
   // Show wallet button condition: user is authenticated OR wallet is connected
   const shouldShowWalletButton = isAuthenticated || connected;
 
-  // Don't render anything until auth is initialized
   if (!isInitialized) {
     return (
       <nav className="bg-white shadow-sm sticky top-0 z-50 py-2">
@@ -126,7 +125,8 @@ const Navbar = () => {
           <div className="hidden md:flex md:items-center md:space-x-4">
             {/* Wrap wallet button so dropdown shows on top */}
             <div className="relative z-[9999]">
-              {shouldShowWalletButton && <WalletButton />}
+              {/* ✅ Removed shouldShowWalletButton check */}
+              <WalletButton />
             </div>
 
             {isAuthenticated ? (
@@ -241,7 +241,6 @@ const Navbar = () => {
 
             {isAuthenticated ? (
               <>
-                // In Navbar.jsx, update the Dashboard link:
                 <Link
                   to="/dashboard"
                   style={{ textDecoration: "none" }}
@@ -276,7 +275,6 @@ const Navbar = () => {
                 </Button>
               </Link>
             )}
-          </div>
         </div>
       )}
     </nav>

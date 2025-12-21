@@ -95,6 +95,11 @@ useEffect(() => {
       path: '/admin/admin-management',
       icon: <Users className="h-5 w-5" />
     },
+    {
+      name: 'Settings',
+      path: '/admin/settings',
+      icon: <Settings className="h-5 w-5" />
+    }
   ];
   const items=!isAdmin? navItems:adminNavItems
   return (
