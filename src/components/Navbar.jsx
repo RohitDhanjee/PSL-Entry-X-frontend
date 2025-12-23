@@ -7,7 +7,7 @@ import { useAuth } from "../context/AuthContext";
 import { useWeb3 } from "../context/Web3Context";
 
 const Navbar = () => {
-  const { isAuthenticated, isInitialized, logout } = useAuth();
+  const { isAuthenticated, isInitialized, logout, user } = useAuth();
   const { connected, account } = useWeb3();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const location = useLocation();
@@ -123,11 +123,12 @@ const Navbar = () => {
 
           {/* Right side buttons (Desktop) */}
           <div className="hidden md:flex md:items-center md:space-x-4">
-            {/* Wrap wallet button so dropdown shows on top */}
-            <div className="relative z-[9999]">
-              {/* ✅ Removed shouldShowWalletButton check */}
-              <WalletButton />
-            </div>
+            {/* Wrap wallet button so dropdown shows on top - only show when authenticated */}
+            {isAuthenticated && (
+              <div className="relative z-[9999]">
+                <WalletButton />
+              </div>
+            )}
 
             {isAuthenticated ? (
               <div
@@ -232,8 +233,8 @@ const Navbar = () => {
 
           {/* Mobile Auth Buttons */}
           <div className="pt-4 pb-3 border-t border-gray-200 px-4 space-y-2">
-            {/* Show WalletButton in mobile if authenticated OR connected */}
-            {shouldShowWalletButton && (
+            {/* Show WalletButton in mobile - only when authenticated */}
+            {isAuthenticated && (
               <div className="py-2">
                 <WalletButton />
               </div>
@@ -275,6 +276,7 @@ const Navbar = () => {
                 </Button>
               </Link>
             )}
+          </div>
         </div>
       )}
     </nav>

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import { useWeb3 } from "../context/Web3Context";
 import { useAuth } from "../context/AuthContext";
@@ -15,11 +15,11 @@ import {
   TrendingUp,
   Wallet,
   CreditCard,
+  Database,
 } from "lucide-react";
 import LoadingSpinner from "../components/common/LoadingSpinner";
-import IPFSImage from "../components/common/IPFSImage";
 import toast from "react-hot-toast";
-import { CurrencyConverter } from "../utils/currencyUtils"; // Moved this import up
+import { CurrencyConverter, ArtworkStatus } from "../utils/currencyUtils"; // Moved this import up
 
 // ArtworkCard component definition - moved before Explorer component
 const ArtworkCard = ({ artwork, currentAccount, isRecommended, currentUserId }) => {
@@ -36,10 +36,12 @@ const ArtworkCard = ({ artwork, currentAccount, isRecommended, currentUserId }) 
   
   const isOwner = isCryptoOwner || isPayPalOwner;
 
+  // Get image URL from database (GridFS) instead of IPFS
   const getImageUrl = () => {
-    if (artwork.image_url) return artwork.image_url;
-    if (artwork.metadata_uri && artwork.metadata_uri.includes("ipfs://")) {
-      return artwork.metadata_uri;
+    if (artwork.token_id) {
+      const baseUrl = import.meta.env.VITE_BASE_URL_BACKEND || '';
+      const cleanBaseUrl = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
+      return `${cleanBaseUrl}/artwork/${artwork.token_id}/image`;
     }
     return null;
   };
@@ -66,33 +68,33 @@ const ArtworkCard = ({ artwork, currentAccount, isRecommended, currentUserId }) 
 
   const imageUrl = getImageUrl();
 
-  // ✅ Add payment method badge
-  const getPaymentBadge = () => {
-    if (artwork.payment_method === "paypal") {
+  // ✅ Add registration status badge (NEW: On-chain/Off-chain)
+  const getRegistrationBadge = () => {
+    const isOnChain = ArtworkStatus.isOnChainArtwork(artwork);
+    const registrationMethod = ArtworkStatus.getRegistrationMethod(artwork);
+    
+    if (registrationMethod === "on-chain") {
       return (
-        <span className="absolute top-2 right-2 bg-green-500 text-white text-xs px-2 py-1 rounded flex items-center gap-1 z-10">
-          <CreditCard className="w-3 h-3" />
-          PayPal
-        </span>
-      );
-    }
-    if (artwork.payment_method === "crypto" || !artwork.payment_method) {
-      return (
-        <span className="absolute top-2 right-2 bg-blue-500 text-white text-xs px-2 py-1 rounded flex items-center gap-1 z-10">
+        <span className="absolute top-2 right-2 bg-blue-500 text-white text-xs px-2 py-1 rounded flex items-center gap-1 z-20 whitespace-nowrap">
           <Wallet className="w-3 h-3" />
-          Crypto
+          On-chain
+        </span>
+      );
+    } else {
+      return (
+        <span className="absolute top-2 right-2 bg-green-500 text-white text-xs px-2 py-1 rounded flex items-center gap-1 z-20 whitespace-nowrap">
+          <CreditCard className="w-3 h-3" />
+          Off-chain
         </span>
       );
     }
-    return null;
   };
 
   return (
     <div className="bg-white rounded-lg shadow-md overflow-hidden border border-gray-200 hover:shadow-xl transition-all relative">
-      {getPaymentBadge()}
-      {/* Recommended Badge */}
+      {/* Recommended Badge - positioned on left to avoid overlap */}
       {isRecommended && (
-        <div className="absolute top-3 right-3 z-20" style={{ top: artwork.payment_method ? '3.5rem' : '0.75rem' }}>
+        <div className="absolute top-2 left-2 z-30">
           <div className="bg-gradient-to-r from-purple-600 to-purple-700 text-white px-3 py-1.5 rounded-full text-xs font-bold flex items-center shadow-lg border-2 border-white">
             <Sparkles className="w-3.5 h-3.5 mr-1.5 animate-pulse" />
             FOR YOU
@@ -100,15 +102,34 @@ const ArtworkCard = ({ artwork, currentAccount, isRecommended, currentUserId }) 
         </div>
       )}
       
-      <div className="bg-gray-100 h-48 flex items-center justify-center">
+      <div className="bg-gray-100 h-48 flex items-center justify-center relative">
         {imageUrl ? (
-          <IPFSImage
-            ipfsUri={imageUrl}
-            tokenId={artwork.token_id}
-            alt={artwork.title || `Artwork ${artwork.token_id}`}
-            className="w-full h-full object-cover"
-            showFallbackInfo={true}
-          />
+          <>
+            {/* Registration Badge - top right */}
+            {getRegistrationBadge()}
+            {/* DB Badge - below registration badge */}
+            <div className="absolute top-10 right-2 z-20">
+              <div className="bg-blue-500 text-white text-xs px-2 py-1 rounded-full flex items-center shadow-md">
+                <Database className="w-3 h-3 mr-1" />
+                DB
+              </div>
+            </div>
+            <img
+              src={imageUrl}
+              alt={artwork.title || `Artwork ${artwork.token_id}`}
+              className="w-full h-full object-cover"
+              onError={(e) => {
+                // Hide image and show placeholder on error
+                e.target.style.display = 'none';
+                const placeholder = e.target.parentElement.querySelector('.image-placeholder');
+                if (placeholder) placeholder.style.display = 'flex';
+              }}
+            />
+            <div className="image-placeholder text-center absolute inset-0 flex flex-col items-center justify-center" style={{ display: 'none' }}>
+              <Palette className="w-12 h-12 text-gray-400 mx-auto mb-2" />
+              <p className="text-sm text-gray-500">Image unavailable</p>
+            </div>
+          </>
         ) : (
           <div className="text-center">
             <Palette className="w-16 h-16 text-gray-400 mx-auto mb-2" />
@@ -228,10 +249,13 @@ const Explorer = () => {
   const [retryCount, setRetryCount] = useState(0);
   const [recommendationAttempts, setRecommendationAttempts] = useState(0);
   
-  // ✅ Payment method filter state
-  const [activePaymentFilter, setActivePaymentFilter] = useState("all"); // "all", "crypto", "paypal"
+  // ✅ Registration method filter state (on-chain/off-chain)
+  const [activeRegistrationFilter, setActiveRegistrationFilter] = useState("all"); // "all", "on-chain", "off-chain"
   const [artworkCounts, setArtworkCounts] = useState({ total: 0, crypto: 0, paypal: 0 });
-
+  
+  // ✅ Ref to track if initial load has completed (prevent filter useEffect from running on mount)
+  const isInitialMount = useRef(true);
+  
   // Helper to extract user ID from various sources
   const getEffectiveUserId = () => {
     // Priority 1: Direct user ID from auth context
@@ -283,48 +307,86 @@ const Explorer = () => {
     } catch (error) {
       console.error("❌ Error fetching artwork counts:", error);
       toast.error("Failed to load artwork counts");
-      return { total: 0, crypto: 0, paypal: 0 };
+      return { total: 0, on_chain: 0, off_chain: 0, crypto: 0, paypal: 0 };
     }
   };
 
   const fetchAllArtworks = async () => {
     try {
-      // ✅ Add payment_method filter
-      const params = { page: 1, size: 100 };
-      if (activePaymentFilter !== "all") {
-        params.payment_method = activePaymentFilter;
+      // ✅ Filter by registration_method (on-chain/off-chain) using is_on_chain parameter
+      // ✅ Further reduced page size for much faster initial load
+      const params = { page: 1, size: 20 }; // Reduced to 15 for faster loading
+      if (activeRegistrationFilter === "on-chain") {
+        params.is_on_chain = true;
+      } else if (activeRegistrationFilter === "off-chain") {
+        params.is_on_chain = false;
       }
       
       const response = await artworksAPI.getAll(params);
-      const artworks = response.data || response.artworks || [];
-      setAllArtworks(artworks);
-      return artworks;
+      
+      // ✅ Handle multiple response formats - simplified
+      let artworks = [];
+      if (Array.isArray(response)) {
+        artworks = response;
+      } else if (response?.data) {
+        artworks = Array.isArray(response.data) ? response.data : [];
+      } else if (response?.artworks) {
+        artworks = Array.isArray(response.artworks) ? response.artworks : [];
+      } else if (response?.results) {
+        artworks = Array.isArray(response.results) ? response.results : [];
+      }
+      
+      // ✅ Filter out artworks that are not for sale (is_for_sale = false)
+      // Backend should already filter, but add frontend filter as safety check
+      const artworksForSale = artworks.filter(artwork => {
+        return artwork && artwork.is_for_sale !== false;
+      });
+      
+      setAllArtworks(artworksForSale);
+      return artworksForSale;
     } catch (error) {
-      console.error("Error fetching artworks:", error);
-      toast.error("Failed to load artworks");
+      // Only show error toast if it's not a network error or if it's a real API error
+      if (error.response?.status !== 401) {
+        toast.error("Failed to load artworks. Please try refreshing the page.");
+      }
+      
+      // Return empty array to prevent crashes
+      setAllArtworks([]);
       return [];
     }
   };
 
-  // Fetch personalized recommendations
+  // Fetch personalized recommendations (filtered by registration method)
   const fetchRecommendations = async (effectiveUserId = null) => {
     const userId = effectiveUserId || getEffectiveUserId();
     
     if (!userId) {
       console.log('⚠️ No user ID available - skipping recommendations');
+      setRecommendedArtworks([]);
+      setHasRecommendations(false);
       return [];
     }
     
-    console.log(`🎯 Fetching recommendations for user: ${userId}`);
+    console.log(`🎯 Fetching recommendations for user: ${userId} (registration filter: ${activeRegistrationFilter})`);
     
     try {
-      const response = await recommendationAPI.getRecommendations(userId, 10);
+      // ✅ Convert registration_method filter to backend API parameter
+      // Note: Backend API still uses "payment_method" parameter name for backward compatibility,
+      // but it actually filters by registration_method (on-chain/off-chain)
+      let registrationFilterParam = null;
+      if (activeRegistrationFilter === "on-chain") {
+        registrationFilterParam = "crypto"; // Maps to on-chain artworks
+      } else if (activeRegistrationFilter === "off-chain") {
+        registrationFilterParam = "paypal"; // Maps to off-chain artworks
+      }
+      
+      const response = await recommendationAPI.getRecommendations(userId, 10, registrationFilterParam);
       console.log('📦 Recommendations response:', response);
       
       // Handle different response formats
       let allRecommended = [];
       
-      if (response.recommendations) {
+      if (response?.recommendations) {
         // New format with categorized recommendations
         allRecommended = [
           ...(response.recommendations.recommended_for_you || []),
@@ -333,70 +395,108 @@ const Explorer = () => {
           ...(response.recommendations.upload_based || []),
           ...(response.recommendations.view_based || [])
         ];
-      } else if (response.results) {
+      } else if (response?.results) {
         // Legacy format
-        allRecommended = response.results;
+        allRecommended = Array.isArray(response.results) ? response.results : [];
+      } else if (Array.isArray(response)) {
+        // Direct array response
+        allRecommended = response;
       }
       
       console.log(`📊 Combined recommendations: ${allRecommended.length} artworks`);
       
+      // ✅ Filter out invalid artworks and ensure they're for sale
+      const validRecommended = allRecommended.filter(artwork => {
+        if (!artwork) return false;
+        // Must have an ID
+        const hasId = artwork._id || artwork.id || artwork.token_id;
+        if (!hasId) {
+          console.warn('⚠️ Recommendation missing ID:', artwork);
+          return false;
+        }
+        // Must be for sale
+        if (artwork.is_for_sale === false) {
+          console.debug('🚫 Filtered out recommendation not for sale:', artwork._id || artwork.id);
+          return false;
+        }
+        return true;
+      });
+      
       // Remove duplicates from recommendations themselves
-      const uniqueRecommended = allRecommended.filter((artwork, index, self) => {
-        const artId = artwork._id || artwork.id;
-        if (!artId) return true;
+      const uniqueRecommended = validRecommended.filter((artwork, index, self) => {
+        const artId = artwork._id || artwork.id || artwork.token_id?.toString();
+        if (!artId) return false;
         return index === self.findIndex((a) => {
-          const aId = a._id || a.id;
-          return aId === artId;
+          const aId = a._id || a.id || a.token_id?.toString();
+          return aId && aId.toString() === artId.toString();
         });
       });
       
-      console.log(`✅ Unique recommendations: ${uniqueRecommended.length} artworks`);
-      console.log('🆔 Recommended artwork IDs:', uniqueRecommended.map(a => a._id || a.id));
+      console.log(`✅ Unique valid recommendations: ${uniqueRecommended.length} artworks`);
+      if (uniqueRecommended.length > 0) {
+        console.log('🆔 Recommended artwork IDs:', uniqueRecommended.map(a => a._id || a.id || a.token_id));
+      }
+      
+      // ✅ Debug: Log artwork status for recommendations
+      if (uniqueRecommended.length > 0) {
+        const onChainCount = uniqueRecommended.filter(art => ArtworkStatus.isOnChainArtwork(art)).length;
+        const offChainCount = uniqueRecommended.filter(art => ArtworkStatus.isOffChainArtwork(art)).length;
+        
+        if (activeRegistrationFilter === "all") {
+          console.log(`🔍 Recommendations breakdown (all filter): ${onChainCount} on-chain, ${offChainCount} off-chain artworks`);
+        } else {
+          console.log(`🔍 Checking ${uniqueRecommended.length} recommendations for registration filter: ${activeRegistrationFilter}`);
+          console.log(`   Breakdown: ${onChainCount} on-chain, ${offChainCount} off-chain`);
+        }
+      }
       
       setRecommendedArtworks(uniqueRecommended);
       setHasRecommendations(uniqueRecommended.length > 0);
       return uniqueRecommended;
     } catch (error) {
       console.error("❌ Failed to fetch recommendations:", error);
+      console.error("Recommendation error details:", {
+        message: error.message,
+        response: error.response?.data,
+        status: error.response?.status
+      });
       
-      // If it's a 404 or user not found, don't retry
+      // If it's a 404 or user not found, don't retry - this is normal for new users
       if (error.response?.status === 404) {
         console.log('👤 User not found in recommendation system - this is normal for new users');
-        toast.success('Explore artworks to get personalized recommendations!');
-      } else {
-        toast.error('Failed to load recommendations');
+        // Don't show toast for 404 - it's expected for new users
+      } else if (error.response?.status !== 401) {
+        // Only log warning, don't show error toast - recommendations are not critical
+        console.warn('⚠️ Recommendations unavailable, continuing without them');
       }
       
+      setRecommendedArtworks([]);
+      setHasRecommendations(false);
       return [];
     }
   };
 
-  // Merge recommendations with all artworks (recommended first, no duplicates)
+  // Merge recommendations with all artworks (recommended first, no duplicates) - OPTIMIZED
   const mergeArtworks = (recommended, all) => {
-    console.log(`🔀 Merging artworks - Recommended: ${recommended.length}, All: ${all.length}`);
+    // ✅ Filter out artworks that are not for sale
+    const recommendedForSale = recommended.filter(art => art && art.is_for_sale !== false);
+    const allForSale = all.filter(art => art && art.is_for_sale !== false);
     
     // Create a Set of recommended artwork IDs for fast lookup
-    const recommendedIds = new Set(recommended.map(art => {
-      // Handle both string and object ID formats
+    const recommendedIds = new Set();
+    recommendedForSale.forEach(art => {
       const id = art._id || art.id;
-      return id ? id.toString() : null;
-    }).filter(id => id !== null));
-    
-    console.log('📋 Recommended IDs:', Array.from(recommendedIds));
-    
-    // Filter out recommended artworks from all artworks using ID comparison
-    const remainingArtworks = all.filter(art => {
-      const artId = art._id || art.id;
-      return artId ? !recommendedIds.has(artId.toString()) : true;
+      if (id) recommendedIds.add(id.toString());
     });
     
-    console.log(`📊 After filtering - Remaining: ${remainingArtworks.length}`);
+    // Filter out recommended artworks from all artworks
+    const remainingArtworks = allForSale.filter(art => {
+      const artId = art._id || art.id;
+      return !artId || !recommendedIds.has(artId.toString());
+    });
     
     // Merge: recommended first, then remaining
-    const merged = [...recommended, ...remainingArtworks];
-    console.log(`✅ Merged result: ${merged.length} total (${recommended.length} recommended first)`);
-    
-    return merged;
+    return [...recommendedForSale, ...remainingArtworks];
   };
 
   // Perform semantic search
@@ -404,7 +504,9 @@ const Explorer = () => {
     if (!query.trim()) {
       // Reset to unified view
       setViewMode("unified");
-      const merged = mergeArtworks(recommendedArtworks, allArtworks);
+      // ✅ Re-fetch artworks with current registration filter when resetting from search
+      const artworks = await fetchAllArtworks();
+      const merged = mergeArtworks(recommendedArtworks, artworks);
       applyFiltersToArtworks(merged);
       return;
     }
@@ -414,8 +516,13 @@ const Explorer = () => {
       const response = await recommendationAPI.searchArtworks(query, 20);
       const searchResults = response.results || [];
       
+      // ✅ Filter out artworks that are not for sale (is_for_sale = false)
+      const searchResultsForSale = searchResults.filter(artwork => {
+        return artwork.is_for_sale !== false;
+      });
+      
       setViewMode("search");
-      applyFiltersToArtworks(searchResults);
+      applyFiltersToArtworks(searchResultsForSale);
       
       if (searchResults.length === 0) {
         toast.success("No artworks found matching your search");
@@ -437,6 +544,9 @@ const Explorer = () => {
     const searchLower = query.toLowerCase();
     const results = allArtworks.filter((artwork) => {
       if (!artwork) return false;
+      
+      // ✅ Filter out artworks that are not for sale (is_for_sale = false)
+      if (artwork.is_for_sale === false) return false;
 
       const title = artwork.title || "";
       const description = artwork.description || "";
@@ -461,26 +571,96 @@ const Explorer = () => {
     }
   };
 
-  // Apply filters to artworks with duplicate protection
+  // Apply filters to artworks with duplicate protection - OPTIMIZED
   const applyFiltersToArtworks = (artworks) => {
-    let results = [...artworks];
+    if (!artworks || artworks.length === 0) {
+      setDisplayedArtworks([]);
+      return;
+    }
 
-    // Remove duplicates by ID (safety check)
-    const uniqueResults = results.filter((artwork, index, self) => {
+    let results = artworks;
+
+    // ✅ Filter out artworks that are not for sale
+    results = results.filter(artwork => artwork && artwork.is_for_sale !== false);
+
+    // Remove duplicates by ID (optimized with Map for O(n) instead of O(n²))
+    const seenIds = new Map();
+    const uniqueResults = [];
+    
+    for (const artwork of results) {
       const artId = artwork?._id || artwork?.id;
-      if (!artId) return true;
+      if (!artId) continue;
       
-      const firstIndex = self.findIndex(a => {
-        const aId = a?._id || a?.id;
-        return aId === artId;
-      });
-      
-      return index === firstIndex;
-    });
+      const idStr = artId.toString();
+      if (!seenIds.has(idStr)) {
+        seenIds.set(idStr, true);
+        uniqueResults.push(artwork);
+      }
+    }
+    
+    results = uniqueResults;
 
-    if (uniqueResults.length !== results.length) {
-      console.warn(`🔄 Removed ${results.length - uniqueResults.length} duplicates`);
-      results = uniqueResults;
+    // ✅ Registration method filter (On-chain/Off-chain)
+    // Filter is already applied in fetchAllArtworks and fetchRecommendations
+    // But apply it here as a safety check for merged artworks
+    // IMPORTANT: Always preserve recommendations since they're already filtered by backend
+    if (activeRegistrationFilter !== "all") {
+      const beforeFilter = results.length;
+      const recommendedIds = new Set(recommendedArtworks.map(art => {
+        const id = art._id || art.id;
+        return id ? id.toString() : null;
+      }).filter(id => id !== null));
+      
+      // Separate recommended and non-recommended artworks
+      const recommendedArtworksList = [];
+      const otherArtworks = [];
+      
+      for (const artwork of results) {
+        const artworkId = (artwork._id || artwork.id)?.toString();
+        const isRecommended = artworkId && recommendedIds.has(artworkId);
+        
+        if (isRecommended) {
+          // Always include recommendations (they're already filtered by backend)
+          recommendedArtworksList.push(artwork);
+          console.log(`✅ Preserving recommended artwork: ${artwork.title || artwork._id}`, {
+            is_on_chain: artwork.is_on_chain,
+            registration_method: artwork.registration_method,
+            payment_method: artwork.payment_method,
+            isOffChain: ArtworkStatus.isOffChainArtwork(artwork),
+            isOnChain: ArtworkStatus.isOnChainArtwork(artwork)
+          });
+        } else {
+          // Filter non-recommended artworks by registration_method
+          let shouldInclude = true;
+          
+          if (activeRegistrationFilter === "on-chain") {
+            shouldInclude = ArtworkStatus.isOnChainArtwork(artwork);
+            if (!shouldInclude) {
+              console.debug(`🚫 Filtered out off-chain artwork: ${artwork.title || artwork._id}`);
+            }
+          } else if (activeRegistrationFilter === "off-chain") {
+            shouldInclude = ArtworkStatus.isOffChainArtwork(artwork);
+            if (!shouldInclude) {
+              console.warn(`🚫 Filtered out on-chain artwork from off-chain filter: ${artwork.title || artwork._id}`, {
+                is_on_chain: artwork.is_on_chain,
+                registration_method: artwork.registration_method
+              });
+            }
+          }
+          
+          if (shouldInclude) {
+            otherArtworks.push(artwork);
+          }
+        }
+      }
+      
+      // Merge: recommended first, then filtered others
+      results = [...recommendedArtworksList, ...otherArtworks];
+      
+      const afterFilter = results.length;
+      if (beforeFilter !== afterFilter) {
+        console.log(`🔍 Registration filter "${activeRegistrationFilter}": ${beforeFilter} → ${afterFilter} artworks (${recommendedArtworksList.length} recommended preserved)`);
+      }
     }
 
     if (filters.licensed !== "all") {
@@ -518,69 +698,85 @@ const Explorer = () => {
       } else if (viewMode === "search") {
         // Reset to unified view
         setViewMode("unified");
-        const merged = mergeArtworks(recommendedArtworks, allArtworks);
-        applyFiltersToArtworks(merged);
+        // ✅ Re-fetch artworks with current registration filter when resetting from search
+        fetchAllArtworks().then((artworks) => {
+          const merged = mergeArtworks(recommendedArtworks, artworks);
+          applyFiltersToArtworks(merged);
+        });
       }
     }, 500);
 
     return () => clearTimeout(delayDebounceFn);
   }, [searchTerm]);
 
-  // Initial load
+  // Initial load - optimized for speed
   useEffect(() => {
+    let isMounted = true;
+    
     const initializeExplorer = async () => {
-      console.log('🚀 Initializing Explorer...');
-      console.log('👤 User object:', user);
-      console.log('🆔 User ID:', user?.id);
-      console.log('🔐 Is Authenticated:', isAuthenticated);
-      console.log('👛 Wallet Account:', account);
-      
+      if (!isMounted) return;
       setIsLoading(true);
       
-      // Wait a bit for user data to load if authenticated but no user.id
-      if (isAuthenticated && !user?.id && retryCount < 3) {
-        console.log('⏳ Waiting for user data to load...');
-        await new Promise(resolve => setTimeout(resolve, 1000));
-        console.log('👤 User object after wait:', user);
-        setRetryCount(prev => prev + 1);
-      }
-      
-      // ✅ Fetch artwork counts
-      await fetchArtworkCounts();
-      
-      // Fetch all artworks
-      const artworks = await fetchAllArtworks();
-      console.log(`📚 Fetched ${artworks.length} total artworks`);
-      
-      // Fetch recommendations if user is logged in AND has user.id
-      let recommended = [];
-      const effectiveUserId = getEffectiveUserId();
-      
-      if (effectiveUserId) {
-        console.log('✅ User ID found, fetching recommendations...');
-        recommended = await fetchRecommendations(effectiveUserId);
-      } else {
-        console.log('⚠️ No user ID available, skipping recommendations');
-        if (isAuthenticated) {
-          console.log('🔍 Debug: User is authenticated but missing ID:', {
-            user, 
-            isAuthenticated,
-            hasUserId: !!user?.id,
-            hasAccount: !!account,
-            effectiveUserId
+      try {
+        // ✅ OPTIMIZATION: Fetch artworks FIRST (critical), counts can wait
+        // Don't wait for counts - show artworks immediately
+        const artworksPromise = fetchAllArtworks();
+        const countsPromise = fetchArtworkCounts(); // Fire and forget
+        
+        // Wait only for artworks
+        const artworksData = await artworksPromise;
+        
+        if (!isMounted) return;
+        
+        // ✅ Show artworks IMMEDIATELY - don't wait for anything else
+        if (artworksData.length > 0) {
+          // Simple merge without recommendations for now
+          const merged = mergeArtworks([], artworksData);
+          applyFiltersToArtworks(merged);
+        }
+        
+        setIsLoading(false); // ✅ Show artworks immediately
+        
+        // Handle counts in background (non-blocking)
+        countsPromise.catch(() => {
+          // Silently fail - counts are not critical
+        });
+        
+        // ✅ Load recommendations in background (non-blocking)
+        const effectiveUserId = getEffectiveUserId();
+        if (effectiveUserId && isMounted) {
+          // Don't await - let it run in background
+          fetchRecommendations(effectiveUserId).then(recommended => {
+            if (!isMounted) return;
+            if (recommended.length > 0) {
+              // Re-merge with recommendations now that they're loaded
+              const merged = mergeArtworks(recommended, artworksData.length > 0 ? artworksData : allArtworks);
+              applyFiltersToArtworks(merged);
+            }
+          }).catch(() => {
+            // Silently fail - recommendations are not critical
           });
         }
+        
+      } catch (error) {
+        if (isMounted) {
+          setIsLoading(false);
+        }
       }
-      
-      // Merge and display
-      const merged = mergeArtworks(recommended, artworks);
-      applyFiltersToArtworks(merged);
-      
-      setIsLoading(false);
     };
 
     initializeExplorer();
-  }, [user?.id, isAuthenticated, account, retryCount, activePaymentFilter]); // ✅ Add activePaymentFilter dependency
+    
+    // Mark initial mount as complete after initialization
+    const timeoutId = setTimeout(() => {
+      isInitialMount.current = false;
+    }, 500);
+    
+    return () => {
+      isMounted = false;
+      clearTimeout(timeoutId);
+    };
+  }, [user?.id, isAuthenticated, account]);
 
   // Retry recommendations if needed
   useEffect(() => {
@@ -608,9 +804,91 @@ const Explorer = () => {
     retryRecommendations();
   }, [user?.id, isAuthenticated, allArtworks.length, hasRecommendations]);
 
-  // Apply filters when filters change
+  // ✅ Re-fetch counts, artworks, and recommendations when registration filter changes
+  useEffect(() => {
+    // Skip on initial mount (handled by initial load useEffect)
+    if (isInitialMount.current) {
+      console.log('⏭️ Skipping filter change on initial mount');
+      return;
+    }
+    
+    // Don't run if artworks haven't been loaded yet
+    if (allArtworks.length === 0) {
+      console.log('⏳ Artworks not loaded yet, waiting for initial load...');
+      return;
+    }
+    
+    const refetchData = async () => {
+      try {
+        // ✅ Always re-fetch counts when filter changes to ensure accuracy
+        console.log('🔄 Registration filter changed to:', activeRegistrationFilter);
+        
+        // ✅ OPTIMIZATION: Fetch counts and artworks in parallel
+        const [artworksResult, countsResult] = await Promise.allSettled([
+          fetchAllArtworks(),
+          fetchArtworkCounts()
+        ]);
+        
+        let artworks = [];
+        if (artworksResult.status === 'fulfilled') {
+          artworks = artworksResult.value;
+          console.log(`📚 Re-fetched ${artworks.length} artworks with registration filter: ${activeRegistrationFilter}`);
+        } else {
+          console.error('❌ Failed to fetch artworks:', artworksResult.reason);
+          toast.error('Failed to update filter');
+          return;
+        }
+        
+        if (countsResult.status === 'rejected') {
+          console.warn('⚠️ Failed to fetch counts:', countsResult.reason);
+        }
+        
+        // ✅ Update allArtworks state immediately to prevent stale data
+        setAllArtworks(artworks);
+        
+        if (viewMode === "unified") {
+          if (isAuthenticated) {
+            const effectiveUserId = getEffectiveUserId();
+            if (effectiveUserId) {
+              console.log('🔄 Re-fetching recommendations for new filter...');
+              // ✅ Show artworks immediately, load recommendations in background
+              const merged = mergeArtworks([], artworks); // Show artworks first
+              applyFiltersToArtworks(merged);
+              
+              // Load recommendations in background
+              fetchRecommendations(effectiveUserId).then(recommended => {
+                if (recommended.length > 0) {
+                  const mergedWithRecs = mergeArtworks(recommended, artworks);
+                  applyFiltersToArtworks(mergedWithRecs);
+                }
+              }).catch(error => {
+                console.warn('⚠️ Recommendations failed:', error);
+              });
+            } else {
+              // If no user, just re-apply filters to existing artworks
+              const merged = mergeArtworks(recommendedArtworks, artworks);
+              applyFiltersToArtworks(merged);
+            }
+          } else {
+            // If not authenticated, just re-apply filters
+            const merged = mergeArtworks(recommendedArtworks, artworks);
+            applyFiltersToArtworks(merged);
+          }
+        }
+      } catch (error) {
+        console.error('❌ Error refetching data for filter change:', error);
+        toast.error('Failed to update filter');
+      }
+    };
+    
+    refetchData();
+  }, [activeRegistrationFilter, viewMode, isAuthenticated]);
+
+  // Apply filters when filters (licensed/royalty) change
+  // Note: This doesn't re-fetch artworks, just re-applies the filter logic
   useEffect(() => {
     if (viewMode === "unified") {
+      // ✅ Use current allArtworks state (should already be filtered by activeRegistrationFilter)
       const merged = mergeArtworks(recommendedArtworks, allArtworks);
       applyFiltersToArtworks(merged);
     } else if (viewMode === "search") {
@@ -686,10 +964,10 @@ const Explorer = () => {
             {viewMode === "search" 
               ? `Search results for "${searchTerm}"`
               : hasRecommendations
-              ? `${recommendedArtworks.length} personalized recommendations • ${allArtworks.length} total artworks`
+              ? `${recommendedArtworks.length} personalized recommendations • ${artworkCounts.total} total artworks available`
               : isAuthenticated
-              ? `${allArtworks.length} artworks in our collection • Explore to get recommendations!`
-              : `${allArtworks.length} artworks in our collection • Sign in for personalized recommendations`
+              ? `${artworkCounts.total} artworks in our collection • Explore to get recommendations!`
+              : `${artworkCounts.total} artworks in our collection • Sign in for personalized recommendations`
             }
           </p>
 
@@ -707,56 +985,20 @@ const Explorer = () => {
         </div>
       </div>
 
-      {/* ✅ Payment Method Filter Buttons */}
-      <div className="max-w-7xl mx-auto px-6 py-6">
-        <div className="flex flex-wrap gap-3 justify-center">
-          <button
-            onClick={() => setActivePaymentFilter("all")}
-            className={`px-6 py-2 rounded-lg font-medium transition-all ${
-              activePaymentFilter === "all"
-                ? "bg-purple-600 text-white shadow-md"
-                : "bg-gray-200 text-gray-700 hover:bg-gray-300"
-            }`}
-          >
-            All {artworkCounts.total > 0 ? `(${artworkCounts.total})` : ''}
-          </button>
-          <button
-            onClick={() => setActivePaymentFilter("crypto")}
-            className={`px-6 py-2 rounded-lg font-medium transition-all flex items-center gap-2 ${
-              activePaymentFilter === "crypto"
-                ? "bg-purple-600 text-white shadow-md"
-                : "bg-gray-200 text-gray-700 hover:bg-gray-300"
-            }`}
-          >
-            <Wallet className="w-4 h-4" />
-            Crypto {artworkCounts.crypto > 0 ? `(${artworkCounts.crypto})` : ''}
-          </button>
-          <button
-            onClick={() => setActivePaymentFilter("paypal")}
-            className={`px-6 py-2 rounded-lg font-medium transition-all flex items-center gap-2 ${
-              activePaymentFilter === "paypal"
-                ? "bg-purple-600 text-white shadow-md"
-                : "bg-gray-200 text-gray-700 hover:bg-gray-300"
-            }`}
-          >
-            <CreditCard className="w-4 h-4" />
-            PayPal {artworkCounts.paypal > 0 ? `(${artworkCounts.paypal})` : ''}
-          </button>
-        </div>
-      </div>
-
       {/* Recommendations Info Banner */}
-      {hasRecommendations && viewMode === "unified" && (
-        <div className="max-w-6xl mx-auto px-6 -mt-2 mb-4">
+      {hasRecommendations && viewMode === "unified" ? (
+        <div className="max-w-6xl mx-auto px-6 mt-8 mb-4">
           <div className="p-4 bg-purple-50 rounded-lg border border-purple-200">
             <div className="flex items-center text-purple-800">
               <Sparkles className="w-5 h-5 mr-2" />
               <span className="font-medium">
-                Showing {recommendedArtworks.length} personalized recommendations first, followed by other artworks
+                Showing {recommendedArtworks.length} personalized recommendations ({activeRegistrationFilter === "all" ? "all artworks" : activeRegistrationFilter === "on-chain" ? "on-chain" : activeRegistrationFilter === "off-chain" ? "off-chain" : activeRegistrationFilter}) first, followed by other artworks
               </span>
             </div>
           </div>
         </div>
+      ) : (
+        <div className="mt-8"></div>
       )}
 
       {/* Search + Filters */}
@@ -779,7 +1021,17 @@ const Explorer = () => {
               </div>
             )}
           </div>
-          <div className="flex gap-2">
+          <div className="flex gap-2 flex-wrap">
+            <select
+              className="text-sm border border-gray-400 rounded-md px-3 py-2 bg-white"
+              value={activeRegistrationFilter}
+              onChange={(e) => setActiveRegistrationFilter(e.target.value)}
+            >
+              <option value="all">All Types {artworkCounts.total > 0 ? `(${artworkCounts.total})` : ''}</option>
+              <option value="on-chain">On-chain {(artworkCounts.on_chain || artworkCounts.crypto) > 0 ? `(${artworkCounts.on_chain || artworkCounts.crypto})` : ''}</option>
+              <option value="off-chain">Off-chain {(artworkCounts.off_chain || artworkCounts.paypal) > 0 ? `(${artworkCounts.off_chain || artworkCounts.paypal})` : ''}</option>
+            </select>
+
             <select
               className="text-sm border border-gray-400 rounded-md px-3 py-2 bg-white"
               value={filters.licensed}

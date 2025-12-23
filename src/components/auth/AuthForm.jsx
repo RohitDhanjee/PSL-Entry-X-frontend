@@ -279,10 +279,12 @@ const AuthForm = ({ onForgetPasswordClick, onGoogleSuccess, onGoogleError }) => 
             disabled={loading}
             className="bg-purple-600 hover:bg-purple-500 active:bg-purple-700 focus:ring-4 focus:ring-purple-300 text-white w-full py-3 rounded-md transition-all duration-200 ease-in-out font-medium text-lg disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            {loading 
-              ? (authMode === 'signup' ? 'Signing up...' : 'Logging in...')
-              : (authMode === 'signup' ? 'Sign Up' : 'Login')
-            }
+            <span style={{ color: 'white' }}>
+              {loading 
+                ? (authMode === 'signup' ? 'Signing up...' : 'Logging in...')
+                : (authMode === 'signup' ? 'Sign Up' : 'Login')
+              }
+            </span>
           </button>
 
           {/* Divider */}
@@ -314,7 +316,7 @@ const AuthForm = ({ onForgetPasswordClick, onGoogleSuccess, onGoogleError }) => 
                 className="text-purple-600 cursor-pointer hover:underline font-medium"
                 onClick={() => setAuthMode('login')}
               >
-                Login
+                <span style={{ color: 'white' }}>Login</span>
               </span>
             </p>
           ) : (

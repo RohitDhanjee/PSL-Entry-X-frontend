@@ -1,11 +1,6 @@
 import React from "react";
 import { Button, Form, Input } from "antd";
 
-const layout = {
-  labelCol: { span: 6 },
-  wrapperCol: { span: 18 },
-};
-
 const validateMessages = {
   required: "${label} is required!",
   types: {
@@ -34,65 +29,96 @@ const Contact = () => (
           Contact Us
         </h1>
         <p className="mt-4 text-lg text-blue-100">
-          Have questions about <span className="font-semibold">ARTDUNIYA</span>?  
-          We’re here to help. Fill out the form below and our team will get back
+          Have questions about <span className="font-semibold">XDRM</span>?  
+          We're here to help. Fill out the form below and our team will get back
           to you shortly.
         </p>
       </div>
     </div>
 
     {/* Contact Form Section */}
-    <div className="flex justify-center items-center py-16 bg-gray-50 px-4">
+    <div className="flex justify-center items-start py-16 bg-gray-50 px-4 min-h-[60vh]">
       <div className="w-full max-w-2xl bg-white rounded-xl shadow-lg p-8 sm:p-10">
-        <h2 className="text-2xl sm:text-3xl font-bold text-center text-gray-800 mb-2">
-          Get in Touch
-        </h2>
-        <p className="text-md text-center text-gray-500 mb-8">
-          We’d love to hear from you. Please provide your details below.
-        </p>
+        <div className="text-center mb-8">
+          <h2 className="text-2xl sm:text-3xl font-bold text-gray-800 mb-2">
+            Get in Touch
+          </h2>
+          <p className="text-base sm:text-md text-gray-500">
+            We'd love to hear from you. Please provide your details below.
+          </p>
+        </div>
 
         <Form
-          {...layout}
           name="contact-form"
+          layout="vertical"
           onFinish={onFinish}
           validateMessages={validateMessages}
-          className="flex flex-col gap-4"
+          className="w-full"
+          size="large"
         >
           {/* Name */}
           <Form.Item
             name={["user", "name"]}
-            label={<span className="text-gray-700 text-lg">Name</span>}
-            rules={[{ required: true }]}
+            label={
+              <span className="text-gray-700 font-medium text-base">
+                Name <span className="text-red-500">*</span>
+              </span>
+            }
+            rules={[{ required: true, message: "Please enter your name" }]}
+            className="mb-6"
           >
-            <Input className="rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring focus:ring-blue-200 !py-2 !text-base" />
+            <Input 
+              placeholder="Enter your name"
+              className="rounded-md border-gray-300 shadow-sm focus:border-purple-500 focus:ring focus:ring-purple-200 !py-3 !text-base h-auto" 
+            />
           </Form.Item>
 
           {/* Email */}
           <Form.Item
             name={["user", "email"]}
-            label={<span className="text-gray-700 text-lg">Email</span>}
-            rules={[{ type: "email", required: true }]}
+            label={
+              <span className="text-gray-700 font-medium text-base">
+                Email <span className="text-red-500">*</span>
+              </span>
+            }
+            rules={[
+              { type: "email", message: "Please enter a valid email" },
+              { required: true, message: "Please enter your email" }
+            ]}
+            className="mb-6"
           >
-            <Input className="rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring focus:ring-blue-200 !py-2 !text-base" />
+            <Input 
+              type="email"
+              placeholder="Enter your email"
+              className="rounded-md border-gray-300 shadow-sm focus:border-purple-500 focus:ring focus:ring-purple-200 !py-3 !text-base h-auto" 
+            />
           </Form.Item>
 
-          {/* Description */}
+          {/* Message */}
           <Form.Item
             name={["user", "description"]}
-            label={<span className="text-gray-700 text-lg">Message</span>}
+            label={
+              <span className="text-gray-700 font-medium text-base">
+                Message
+              </span>
+            }
+            className="mb-6"
           >
             <Input.TextArea
               rows={5}
-              className="rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring focus:ring-blue-200 !text-base"
+              placeholder="Enter your message"
+              className="rounded-md border-gray-300 shadow-sm focus:border-purple-500 focus:ring focus:ring-purple-200 !text-base resize-y"
+              style={{ minHeight: '120px' }}
             />
           </Form.Item>
 
           {/* Submit Button */}
-          <Form.Item wrapperCol={{ offset: 6, span: 18 }}>
+          <Form.Item className="mb-0">
             <Button
               type="primary"
               htmlType="submit"
-              className="bg-purple-600 hover:bg-purple-700 transition text-white font-medium !text-lg !px-8 !py-4 rounded-lg"
+              block
+              className="bg-purple-600 hover:bg-purple-700 border-purple-600 hover:border-purple-700 transition-all duration-200 text-white font-semibold !text-base !py-4 !h-auto rounded-lg shadow-md hover:shadow-lg transform hover:-translate-y-0.5"
             >
               Send Message
             </Button>

@@ -3,7 +3,7 @@ import { useParams, Link } from "react-router-dom";
 import { useWeb3 } from "../context/Web3Context";
 import { useAuth } from "../context/AuthContext";
 import { artworksAPI, licensesAPI } from "../services/api";
-import { UserIdentifier, CurrencyConverter } from "../utils/currencyUtils";
+import { UserIdentifier, CurrencyConverter, ArtworkStatus } from "../utils/currencyUtils";
 import {
   Palette,
   User,
@@ -19,10 +19,10 @@ import {
   CreditCard,
   ShoppingCart,
   FileText,
+  Database,
 } from "lucide-react";
 import LoadingSpinner from "../components/common/LoadingSpinner";
 import toast from "react-hot-toast";
-import IPFSImage from "../components/common/IPFSImage";
 
 // Date formatting utility functions
 const formatDate = (dateString) => {
@@ -101,8 +101,9 @@ const ArtworkDetail = () => {
   };
 
   const userIdentifier = getUserIdentifierWithFallback();
-  const isPayPalUser = user ? UserIdentifier.isPayPalUser(user) : false;
-  const isCryptoUser = user ? UserIdentifier.isCryptoUser(user) : false;
+  // ✅ Use capability checks instead of user type
+  const hasWallet = user ? UserIdentifier.hasWalletAddress(user) : false;
+  const hasPayPal = user ? UserIdentifier.hasPaymentMethod(user, "paypal") : false;
 
   useEffect(() => {
     const fetchArtworkData = async () => {
@@ -135,23 +136,63 @@ const ArtworkDetail = () => {
 
         // Fetch licenses for this artwork
         try {
-          const licensesResponse = await licensesAPI.getByArtwork(tokenId);
+          // Ensure tokenId is an integer
+          const tokenIdInt = parseInt(tokenId, 10);
+          console.log(`🔍 Fetching licenses for artwork token_id: ${tokenIdInt} (original: ${tokenId}, type: ${typeof tokenId})`);
+          
+          const licensesResponse = await licensesAPI.getByArtwork(tokenIdInt);
+          console.log("📋 Raw licenses response:", licensesResponse);
 
           // Handle different response structures
+          // axios automatically unwraps response.data, so we get the LicenseListResponse directly
           let licensesData = [];
-          if (Array.isArray(licensesResponse?.data)) {
-            licensesData = licensesResponse.data;
-          } else if (licensesResponse?.data?.licenses && Array.isArray(licensesResponse.data.licenses)) {
+          
+          // Check for direct licenses array (if response.data is already unwrapped)
+          if (licensesResponse?.licenses && Array.isArray(licensesResponse.licenses)) {
+            licensesData = licensesResponse.licenses;
+            console.log(`✅ Found licenses in response.licenses: ${licensesData.length} licenses`);
+          } 
+          // Check for nested data.licenses (if axios didn't unwrap)
+          else if (licensesResponse?.data?.licenses && Array.isArray(licensesResponse.data.licenses)) {
             licensesData = licensesResponse.data.licenses;
-          } else if (licensesResponse?.data?.data && Array.isArray(licensesResponse.data.data)) {
+            console.log(`✅ Found licenses in response.data.licenses: ${licensesData.length} licenses`);
+          } 
+          // Check for direct array (if response is just an array)
+          else if (Array.isArray(licensesResponse?.data)) {
+            licensesData = licensesResponse.data;
+            console.log(`✅ Found licenses as direct array in response.data: ${licensesData.length} licenses`);
+          } 
+          // Check for nested data.data
+          else if (licensesResponse?.data?.data && Array.isArray(licensesResponse.data.data)) {
             licensesData = licensesResponse.data.data;
-          } else {
-            console.log("Unexpected licenses response structure:", licensesResponse?.data);
+            console.log(`✅ Found licenses in response.data.data: ${licensesData.length} licenses`);
+          } 
+          // Check if response itself is an array
+          else if (Array.isArray(licensesResponse)) {
+            licensesData = licensesResponse;
+            console.log(`✅ Found licenses as direct array: ${licensesData.length} licenses`);
+          } 
+          else {
+            console.warn("⚠️ Unexpected licenses response structure:", {
+              response: licensesResponse,
+              data: licensesResponse?.data,
+              hasData: !!licensesResponse?.data,
+              dataType: typeof licensesResponse?.data,
+              keys: licensesResponse ? Object.keys(licensesResponse) : [],
+              dataKeys: licensesResponse?.data ? Object.keys(licensesResponse.data) : []
+            });
           }
 
+          console.log(`✅ Final parsed ${licensesData.length} licenses for artwork ${tokenIdInt}:`, licensesData);
           setLicenses(licensesData);
         } catch (licenseError) {
-          console.warn("Could not fetch licenses:", licenseError);
+          console.error("❌ Error fetching licenses:", licenseError);
+          console.error("Error details:", {
+            message: licenseError?.message,
+            response: licenseError?.response?.data,
+            status: licenseError?.response?.status,
+            url: licenseError?.config?.url
+          });
           setLicenses([]);
         }
       } catch (error) {
@@ -264,7 +305,7 @@ const ArtworkDetail = () => {
   const formatPrice = (price) => {
     if (!price && price !== 0) return 'Not set';
     
-    if (isPayPalUser) {
+    if (hasPayPal && !hasWallet) {
       // PayPal users see USD
       const usdAmount = CurrencyConverter.ethToUsd(price);
       return CurrencyConverter.formatUsd(usdAmount);
@@ -288,7 +329,7 @@ const ArtworkDetail = () => {
   const formatLicenseFee = (license) => {
     const fee = license.total_amount_eth || license.fee_paid || 0;
     
-    if (isPayPalUser) {
+    if (hasPayPal && !hasWallet) {
       const usdAmount = CurrencyConverter.ethToUsd(fee);
       return CurrencyConverter.formatUsd(usdAmount);
     }
@@ -368,17 +409,22 @@ const ArtworkDetail = () => {
               {/* ✅ Registration Method Badge */}
               {artwork.payment_method && (
                 <div className="mt-3">
-                  {artwork.payment_method === "paypal" ? (
-                    <div className="inline-flex items-center gap-2 bg-green-100 text-green-800 px-3 py-1 rounded-full text-sm font-medium">
-                      <CreditCard className="w-4 h-4" />
-                      <span>Registered via PayPal</span>
-                    </div>
-                  ) : (
-                    <div className="inline-flex items-center gap-2 bg-blue-100 text-blue-800 px-3 py-1 rounded-full text-sm font-medium">
-                      <Wallet className="w-4 h-4" />
-                      <span>Registered via Crypto</span>
-                    </div>
-                  )}
+                  {(() => {
+                    const isOnChain = ArtworkStatus.isOnChainArtwork(artwork);
+                    const label = ArtworkStatus.getRegistrationLabel(artwork);
+                    
+                    return isOnChain ? (
+                      <div className="inline-flex items-center gap-2 bg-blue-100 text-blue-800 px-3 py-1 rounded-full text-sm font-medium">
+                        <Wallet className="w-4 h-4" />
+                        <span>{label}</span>
+                      </div>
+                    ) : (
+                      <div className="inline-flex items-center gap-2 bg-green-100 text-green-800 px-3 py-1 rounded-full text-sm font-medium">
+                        <CreditCard className="w-4 h-4" />
+                        <span>{label}</span>
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
             </div>
@@ -415,14 +461,47 @@ const ArtworkDetail = () => {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 p-6">
           {/* Image Section */}
           <div className="lg:sticky lg:top-6 self-start">
-            <div className="bg-gray-100 rounded-lg overflow-hidden aspect-square flex items-center justify-center">
-              <IPFSImage
-                ipfsUri={artwork.metadata_uri}
-                tokenId={artwork.token_id}
-                alt={artwork.title || `Artwork ${artwork.token_id}`}
-                className="w-full h-full object-cover"
-                showFallbackInfo={true}
-              />
+            <div className="bg-gray-100 rounded-lg overflow-hidden aspect-square flex items-center justify-center relative">
+              {/* Get image URL from database (GridFS) instead of IPFS */}
+              {(() => {
+                const baseUrl = import.meta.env.VITE_BASE_URL_BACKEND || '';
+                const cleanBaseUrl = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
+                const imageUrl = artwork.token_id 
+                  ? `${cleanBaseUrl}/artwork/${artwork.token_id}/image`
+                  : null;
+
+                return imageUrl ? (
+                  <>
+                    {/* DB Badge - indicates image is fetched from database */}
+                    <div className="absolute top-2 right-2 z-20">
+                      <div className="bg-blue-500 text-white text-xs px-2 py-1 rounded-full flex items-center shadow-md">
+                        <Database className="w-3 h-3 mr-1" />
+                        DB
+                      </div>
+                    </div>
+                    <img
+                      src={imageUrl}
+                      alt={artwork.title || `Artwork ${artwork.token_id}`}
+                      className="w-full h-full object-cover"
+                      onError={(e) => {
+                        // Hide image and show placeholder on error
+                        e.target.style.display = 'none';
+                        const placeholder = e.target.parentElement.querySelector('.image-placeholder');
+                        if (placeholder) placeholder.style.display = 'flex';
+                      }}
+                    />
+                    <div className="image-placeholder text-center absolute inset-0 flex flex-col items-center justify-center" style={{ display: 'none' }}>
+                      <Palette className="w-12 h-12 text-gray-400 mx-auto mb-2" />
+                      <p className="text-sm text-gray-500">Image unavailable</p>
+                    </div>
+                  </>
+                ) : (
+                  <div className="text-center">
+                    <Palette className="w-12 h-12 text-gray-400 mx-auto mb-2" />
+                    <p className="text-sm text-gray-500">No image available</p>
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Action Buttons */}
@@ -843,12 +922,31 @@ const ArtworkDetail = () => {
                         <div className="grid grid-cols-2 gap-4 text-sm mb-3">
                           <div>
                             <span className="text-gray-600">Licensee:</span>
-                            <p
-                              className="font-mono truncate"
-                              title={license.licensee_address || license.buyer_address}
-                            >
-                              {formatAddress(license.licensee_address || license.buyer_address)}
-                            </p>
+                            {(() => {
+                              // For PayPal/off-chain licenses, show buyer email
+                              const isPayPal = license.payment_method === "paypal";
+                              const buyerEmail = license.buyer_email;
+                              const licenseeAddress = license.licensee_address || license.buyer_address;
+                              
+                              if (isPayPal && buyerEmail) {
+                                return (
+                                  <p className="truncate" title={buyerEmail}>
+                                    {buyerEmail}
+                                  </p>
+                                );
+                              } else if (licenseeAddress) {
+                                return (
+                                  <p
+                                    className="font-mono truncate"
+                                    title={licenseeAddress}
+                                  >
+                                    {formatAddress(licenseeAddress)}
+                                  </p>
+                                );
+                              } else {
+                                return <p className="text-gray-400">N/A</p>;
+                              }
+                            })()}
                           </div>
                           {license.end_date && (
                             <div>

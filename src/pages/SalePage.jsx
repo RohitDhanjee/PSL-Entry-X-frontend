@@ -3,7 +3,8 @@ import { useParams, useNavigate, Link } from "react-router-dom";
 import { useWeb3 } from "../context/Web3Context";
 import { useAuth } from "../context/AuthContext";
 import { artworksAPI } from "../services/api";
-import { UserIdentifier, CurrencyConverter } from "../utils/currencyUtils";
+import { UserIdentifier, CurrencyConverter, ArtworkStatus } from "../utils/currencyUtils";
+import { useSettings } from "../context/SettingsContext";
 import {
   ShoppingCart,
   ArrowLeft,
@@ -11,9 +12,10 @@ import {
   CheckCircle,
   Wallet,
   CreditCard,
+  Database,
+  Palette,
 } from "lucide-react";
 import LoadingSpinner from "../components/common/LoadingSpinner";
-import IPFSImage from "../components/common/IPFSImage";
 import { Button } from "@mui/material";
 import toast from "react-hot-toast";
 import Web3 from "web3";
@@ -33,6 +35,7 @@ const SalePage = () => {
     switchToSepolia,
   } = useWeb3();
   const { isAuthenticated, user } = useAuth();
+  const { enablePayPal, enableCrypto } = useSettings();
   const [platformFeeRate, setPlatformFeeRate] = useState(0.05);
 
   const [artwork, setArtwork] = useState(null);
@@ -45,8 +48,10 @@ const SalePage = () => {
 
   // Get user identifier
   const userIdentifier = UserIdentifier.getUserIdentifier(user);
-  const isPayPalUser = UserIdentifier.isPayPalUser(user);
-  const isCryptoUser = UserIdentifier.isCryptoUser(user);
+  // ✅ Use capability checks instead of user type
+  const hasWallet = UserIdentifier.hasWalletAddress(user);
+  const hasPayPal = UserIdentifier.hasPaymentMethod(user, "paypal");
+  const availablePaymentMethods = UserIdentifier.getAvailablePaymentMethods(user);
 
   // Fetch artwork data
   useEffect(() => {
@@ -86,22 +91,49 @@ const SalePage = () => {
     fetchPlatformFee();
   }, []);
 
-  // ✅ Set payment method based on artwork type
+  // ✅ Set payment method based on artwork registration status and user capabilities
   useEffect(() => {
     if (artwork) {
-      const artworkPaymentMethod = artwork.payment_method || "crypto";
+      const isOnChain = ArtworkStatus.isOnChainArtwork(artwork);
       
-      // If artwork is crypto, only allow crypto payment
-      if (artworkPaymentMethod === "crypto") {
+      // ✅ Check if all payment methods are disabled
+      if (!enableCrypto && !enablePayPal) {
+        setError("All payment methods are currently disabled by the administrator. Please contact support or try again later.");
+        return;
+      }
+      
+      // ✅ RESTRICTION: On-chain artworks MUST use crypto (blockchain requirement)
+      if (isOnChain) {
+        if (!enableCrypto) {
+          setError("Crypto payments are currently disabled by the administrator. This artwork requires crypto payment as it is registered on blockchain.");
+          return;
+        }
         setPaymentMethod("crypto");
       }
-      
-      // If artwork is PayPal, only allow PayPal payment
-      if (artworkPaymentMethod === "paypal") {
-        setPaymentMethod("paypal");
+      // ✅ RESTRICTION: Off-chain artworks can ONLY use off-chain payment methods (PayPal, etc.)
+      else {
+        // ✅ Check if PayPal is enabled by admin
+        if (!enablePayPal) {
+          // PayPal disabled by admin - show error
+          setError("Off-chain payment methods are currently disabled by the administrator. Please contact support or try again later.");
+          return;
+        }
+        
+        // Get available OFF-CHAIN payment methods for this user (exclude crypto)
+        const availableOffChainMethods = UserIdentifier.getAvailableOffChainPaymentMethods(user);
+        
+        // Default to first available off-chain method
+        if (availableOffChainMethods.includes("paypal") && enablePayPal) {
+          setPaymentMethod("paypal");
+        } else if (availableOffChainMethods.length > 0) {
+          setPaymentMethod(availableOffChainMethods[0]);
+        } else {
+          // No off-chain payment methods available - will be handled by UI
+          setPaymentMethod("paypal"); // Default fallback (will show error if not available)
+        }
       }
     }
-  }, [artwork]);
+  }, [artwork, account, user, enableCrypto, enablePayPal]);
 
   // Calculate simulation whenever artwork data changes
   useEffect(() => {
@@ -601,6 +633,13 @@ const SalePage = () => {
     // ✅ STEP 1: CHECK PAYMENT METHOD FIRST
     // If PayPal, skip all wallet checks
     if (paymentMethod === "paypal") {
+      // ✅ Check if PayPal is enabled by admin
+      if (!enablePayPal) {
+        toast.error("PayPal payments are currently disabled by the administrator.");
+        setError("PayPal payments are currently disabled. Please use crypto payment instead.");
+        return;
+      }
+      
       setPurchasing(true);
       setError(null);
 
@@ -687,15 +726,22 @@ const SalePage = () => {
     // Enhanced wallet connection check for crypto payments
     if (paymentMethod === "crypto") {
       if (!account) {
-        toast.error("Please connect your wallet");
+        toast.error("Please connect your wallet to proceed with the purchase");
+        setError("Wallet not connected. Please connect your wallet to purchase this artwork.");
         const connected = await connectWallet();
         if (!connected) return;
       }
 
       if (!isCorrectNetwork) {
-        toast.error("Please switch to Sepolia testnet");
+        toast.error("Please switch to Sepolia testnet to proceed with the purchase");
+        setError("Wrong network. Please switch to Sepolia testnet to make purchases.");
         const switched = await switchToSepolia();
-        if (!switched) return;
+        if (!switched) {
+          setError("Please switch to Sepolia testnet to make purchases.");
+          return;
+        }
+        // Clear error if network switch successful
+        setError(null);
       }
 
       // ✅ COMPREHENSIVE WEB3 CHECK
@@ -721,23 +767,41 @@ const SalePage = () => {
       }
     }
 
-    // ✅ Validate blockchain data before purchase (handle PayPal artworks)
-    // For PayPal artworks, owner might be in artwork.owner_id instead of blockchainInfo.owner
-    if (paymentMethod === "paypal") {
-      // PayPal artworks: check owner_id instead
-      if (!artwork || !artwork.owner_id) {
-        toast.error("Cannot process purchase: Invalid owner information");
+    // ✅ Validate artwork data before purchase (NEW: On-chain/Off-chain)
+    const isOnChain = ArtworkStatus.isOnChainArtwork(artwork);
+    
+    if (isOnChain) {
+      // On-chain artworks: MUST use crypto and check blockchain owner
+      if (paymentMethod !== "crypto") {
+        toast.error("On-chain artworks can only be purchased with crypto");
         return;
       }
-    } else {
-      // Crypto artworks: check blockchain owner
       if (
         !blockchainInfo ||
         !blockchainInfo.owner ||
         blockchainInfo.owner === "Unknown"
       ) {
-        toast.error("Cannot process purchase: Invalid owner information");
+        toast.error("Cannot process purchase: Invalid blockchain owner information");
         return;
+      }
+    } else {
+      // Off-chain artworks: Can ONLY use off-chain payment methods (PayPal, etc.)
+      // Crypto payment is NOT allowed for off-chain artworks
+      if (paymentMethod === "crypto") {
+        toast.error("Off-chain artworks can only be purchased with off-chain payment methods (PayPal, etc.)");
+        return;
+      } else if (paymentMethod === "paypal") {
+        // PayPal payment: check owner_id
+        if (!artwork || !artwork.owner_id) {
+          toast.error("Cannot process purchase: Invalid owner information");
+          return;
+        }
+      } else {
+        // Other off-chain payment methods
+        if (!artwork || !artwork.owner_id) {
+          toast.error("Cannot process purchase: Invalid owner information");
+          return;
+        }
       }
     }
 
@@ -1054,7 +1118,9 @@ const SalePage = () => {
     );
   }
 
-  if (error || !artwork || !blockchainInfo) {
+  // Only show "Artwork Not Found" if artwork truly doesn't exist after loading completes
+  // Otherwise, show errors inline on the page
+  if (!loading && !artwork) {
     return (
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
         <div className="text-center bg-red-50 border border-red-200 rounded-lg p-8">
@@ -1075,10 +1141,25 @@ const SalePage = () => {
     );
   }
 
+  // If artwork exists but there are errors (like wallet connection), show them inline
+  // Don't redirect - show the purchase form with error messages
+  
+  // Create fallback blockchainInfo if missing (to prevent crashes)
+  const safeBlockchainInfo = blockchainInfo || {
+    token_id: parseInt(tokenId),
+    owner: artwork?.owner_address || "Unknown",
+    creator: artwork?.creator_address || "Unknown",
+    royalty_percentage: artwork?.royalty_percentage || 0,
+    metadata_uri: artwork?.metadata_uri || "",
+    is_licensed: false,
+    blockchain_status: "fallback",
+    source: "database_fallback",
+  };
+
   // Show warning if using fallback data
   const isUsingFallbackData =
-    blockchainInfo?.blockchain_status === "fallback" ||
-    blockchainInfo?.blockchain_status === "partial";
+    safeBlockchainInfo?.blockchain_status === "fallback" ||
+    safeBlockchainInfo?.blockchain_status === "partial";
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
@@ -1116,44 +1197,104 @@ const SalePage = () => {
         </div>
       )}
 
-      {/* ✅ Payment Method Restriction Message */}
-      {artwork && (
-        <div className={`mb-6 rounded-lg p-4 ${
-          artwork.payment_method === "crypto"
-            ? "bg-blue-50 border border-blue-200"
-            : "bg-green-50 border border-green-200"
-        }`}>
+      {/* Error Message Display */}
+      {error && (
+        <div className="mb-6 bg-red-50 border border-red-200 rounded-lg p-4">
           <div className="flex items-center">
-            {artwork.payment_method === "crypto" ? (
-              <>
-                <Wallet className="w-5 h-5 text-blue-600 mr-2" />
-                <p className="text-blue-800 text-sm font-medium">
-                  This artwork is registered on blockchain. Crypto payment required.
-                </p>
-              </>
-            ) : (
-              <>
-                <CreditCard className="w-5 h-5 text-green-600 mr-2" />
-                <p className="text-green-800 text-sm font-medium">
-                  This artwork is registered via PayPal. PayPal payment required.
-                </p>
-              </>
-            )}
+            <AlertTriangle className="w-5 h-5 text-red-600 mr-2" />
+            <p className="text-red-800 text-sm font-medium">{error}</p>
           </div>
         </div>
       )}
 
+      {/* ✅ Payment Method Restriction Message */}
+      {artwork && (() => {
+        // ✅ Check if all payment methods are disabled
+        if (!enableCrypto && !enablePayPal) {
+          return (
+            <div className="mb-6 rounded-lg p-4 bg-red-50 border border-red-200">
+              <div className="flex items-center">
+                <AlertTriangle className="w-5 h-5 text-red-600 mr-2" />
+                <p className="text-red-800 text-sm font-medium">
+                  All payment methods are currently disabled by the administrator. Please contact support or try again later.
+                </p>
+              </div>
+            </div>
+          );
+        }
+        
+        const isOnChain = ArtworkStatus.isOnChainArtwork(artwork);
+        return (
+          <div className={`mb-6 rounded-lg p-4 ${
+            isOnChain
+              ? "bg-blue-50 border border-blue-200"
+              : "bg-green-50 border border-green-200"
+          }`}>
+            <div className="flex items-center">
+              {isOnChain ? (
+                <>
+                  <Wallet className="w-5 h-5 text-blue-600 mr-2" />
+                  <p className="text-blue-800 text-sm font-medium">
+                    This artwork is registered on blockchain. Crypto payment required.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <CreditCard className="w-5 h-5 text-green-600 mr-2" />
+                  <p className="text-green-800 text-sm font-medium">
+                    This artwork is registered off-chain. Off-chain payment methods required.
+                  </p>
+                </>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
         {/* Artwork Details */}
         <div className="bg-white rounded-lg shadow-md overflow-hidden">
-          <div className="bg-gray-100 rounded-lg overflow-hidden aspect-square flex items-center justify-center">
-            <IPFSImage
-              ipfsUri={artwork.metadata_uri}
-              tokenId={artwork.token_id}
-              alt={artwork.title || `Artwork ${artwork.token_id}`}
-              className="w-full h-full object-cover"
-              showFallbackInfo={true}
-            />
+          <div className="bg-gray-100 rounded-lg overflow-hidden aspect-square flex items-center justify-center relative">
+            {/* Get image URL from database (GridFS) instead of IPFS */}
+            {(() => {
+              const baseUrl = import.meta.env.VITE_BASE_URL_BACKEND || '';
+              const cleanBaseUrl = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
+              const imageUrl = artwork.token_id 
+                ? `${cleanBaseUrl}/artwork/${artwork.token_id}/image`
+                : null;
+
+              return imageUrl ? (
+                <>
+                  {/* DB Badge - indicates image is fetched from database */}
+                  <div className="absolute top-2 right-2 z-20">
+                    <div className="bg-blue-500 text-white text-xs px-2 py-1 rounded-full flex items-center shadow-md">
+                      <Database className="w-3 h-3 mr-1" />
+                      DB
+                    </div>
+                  </div>
+                  <img
+                    src={imageUrl}
+                    alt={artwork.title || `Artwork ${artwork.token_id}`}
+                    className="w-full h-full object-cover"
+                    onError={(e) => {
+                      // Hide image and show placeholder on error
+                      e.target.style.display = 'none';
+                      const placeholder = e.target.parentElement.querySelector('.image-placeholder');
+                      if (placeholder) placeholder.style.display = 'flex';
+                    }}
+                  />
+                  <div className="image-placeholder text-center absolute inset-0 flex flex-col items-center justify-center" style={{ display: 'none' }}>
+                    <Palette className="w-12 h-12 text-gray-400 mx-auto mb-2" />
+                    <p className="text-sm text-gray-500">Image unavailable</p>
+                  </div>
+                </>
+              ) : (
+                <div className="text-center">
+                  <Palette className="w-12 h-12 text-gray-400 mx-auto mb-2" />
+                  <p className="text-sm text-gray-500">No image available</p>
+                </div>
+              );
+            })()}
           </div>
 
           <div className="p-6">
@@ -1196,9 +1337,9 @@ const SalePage = () => {
                     </div>
                   ) : (
                     <span className="text-sm font-mono text-gray-900">
-                      {blockchainInfo.owner && blockchainInfo.owner !== "Unknown"
-                        ? formatAddress(blockchainInfo.owner)
-                        : artwork.owner_id || blockchainInfo.owner || "N/A"}
+                      {safeBlockchainInfo.owner && safeBlockchainInfo.owner !== "Unknown"
+                        ? formatAddress(safeBlockchainInfo.owner)
+                        : artwork.owner_id || safeBlockchainInfo.owner || "N/A"}
                     </span>
                   )}
                 </div>
@@ -1214,7 +1355,7 @@ const SalePage = () => {
               <div className="flex justify-between items-center">
                 <span className="text-sm text-gray-500">Royalty</span>
                 <span className="text-sm font-semibold text-gray-900">
-                  {(blockchainInfo.royalty_percentage / 100).toFixed(2)}%
+                  {((safeBlockchainInfo.royalty_percentage || 0) / 100).toFixed(2)}%
                 </span>
               </div>
 
@@ -1223,16 +1364,16 @@ const SalePage = () => {
                 <span
                   className={`text-sm px-2 py-1 rounded-full ${
                     // ✅ Check if creator and owner are the same (handle null addresses)
-                    (artwork.creator_address && blockchainInfo.owner && 
-                     artwork.creator_address.toLowerCase() === blockchainInfo.owner.toLowerCase()) ||
+                    (artwork.creator_address && safeBlockchainInfo.owner && 
+                     artwork.creator_address.toLowerCase() === safeBlockchainInfo.owner.toLowerCase()) ||
                     (artwork.creator_id && artwork.owner_id && 
                      artwork.creator_id === artwork.owner_id)
                     ? "bg-blue-100 text-blue-800"
                     : "bg-green-100 text-green-800"
                   }`}
                 >
-                  {(artwork.creator_address && blockchainInfo.owner && 
-                    artwork.creator_address.toLowerCase() === blockchainInfo.owner.toLowerCase()) ||
+                  {(artwork.creator_address && safeBlockchainInfo.owner && 
+                    artwork.creator_address.toLowerCase() === safeBlockchainInfo.owner.toLowerCase()) ||
                    (artwork.creator_id && artwork.owner_id && 
                     artwork.creator_id === artwork.owner_id)
                     ? "Primary Sale"
@@ -1263,16 +1404,16 @@ const SalePage = () => {
               <div className="flex justify-between items-center">
                 <span className="text-sm text-gray-500">Blockchain Status</span>
                 <span
-                  className={`text-sm px-2 py-1 rounded-full ${blockchainInfo.blockchain_status === "full"
+                  className={`text-sm px-2 py-1 rounded-full ${safeBlockchainInfo.blockchain_status === "full"
                     ? "bg-green-100 text-green-800"
-                    : blockchainInfo.blockchain_status === "partial"
+                    : safeBlockchainInfo.blockchain_status === "partial"
                       ? "bg-yellow-100 text-yellow-800"
                       : "bg-red-100 text-red-800"
                     }`}
                 >
-                  {blockchainInfo.blockchain_status === "full"
+                  {safeBlockchainInfo.blockchain_status === "full"
                     ? "Live"
-                    : blockchainInfo.blockchain_status === "partial"
+                    : safeBlockchainInfo.blockchain_status === "partial"
                       ? "Partial"
                       : "Fallback"}
                 </span>
@@ -1295,16 +1436,6 @@ const SalePage = () => {
               </h4>
               <p className="text-gray-600">
                 Please log in to purchase this artwork.
-              </p>
-            </div>
-          ) : paymentMethod === "crypto" && !isCorrectNetwork ? (
-            <div className="text-center py-8">
-              <AlertTriangle className="w-12 h-12 text-orange-500 mx-auto mb-4" />
-              <h4 className="text-lg font-semibold text-gray-900 mb-2">
-                Wrong Network
-              </h4>
-              <p className="text-gray-600">
-                Please switch to Sepolia testnet to make purchases.
               </p>
             </div>
           ) : artwork.price <= 0 ? (
@@ -1336,19 +1467,75 @@ const SalePage = () => {
                 <label className="block text-sm font-medium text-gray-700 mb-2">
                   Payment Method
                 </label>
-                <select
-                  value={paymentMethod}
-                  onChange={(e) => setPaymentMethod(e.target.value)}
-                  className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-800 focus:border-blue-800"
-                >
-                  <option value="crypto">MetaMask (Crypto)</option>
-                  <option value="paypal">PayPal</option>
-                </select>
-                <p className="text-sm text-gray-500 mt-1">
-                  {paymentMethod === "crypto"
-                    ? "Purchase on blockchain using MetaMask"
-                    : "Pay with PayPal - Direct checkout, no account needed"}
-                </p>
+                {(() => {
+                  // ✅ Check if all payment methods are disabled
+                  if (!enableCrypto && !enablePayPal) {
+                    return (
+                      <div className="w-full px-4 py-3 border border-red-300 rounded-lg bg-red-50">
+                        <p className="text-red-700 text-sm font-medium">
+                          All payment methods are currently disabled by the administrator. Please contact support.
+                        </p>
+                      </div>
+                    );
+                  }
+                  
+                  if (ArtworkStatus.isOnChainArtwork(artwork)) {
+                    // On-chain artworks: Only crypto available
+                    if (!enableCrypto) {
+                      return (
+                        <div className="w-full px-4 py-3 border border-red-300 rounded-lg bg-red-50">
+                          <p className="text-red-700 text-sm font-medium">
+                            Crypto payments are currently disabled. This artwork requires crypto payment as it is registered on blockchain.
+                          </p>
+                        </div>
+                      );
+                    }
+                    return (
+                      <div className="w-full px-4 py-3 border border-gray-300 rounded-lg bg-gray-50">
+                        <span className="text-gray-700">MetaMask (Crypto) - Required for on-chain artworks</span>
+                      </div>
+                    );
+                  } else {
+                    // Off-chain artworks: Show ONLY off-chain payment methods (PayPal, etc.)
+                    if (!enablePayPal) {
+                      return (
+                        <div className="w-full px-4 py-3 border border-red-300 rounded-lg bg-red-50">
+                          <p className="text-red-700 text-sm font-medium">
+                            Off-chain payment methods are currently disabled by the administrator. Please contact support.
+                          </p>
+                        </div>
+                      );
+                    }
+                    return (
+                      <>
+                        <select
+                          value={paymentMethod}
+                          onChange={(e) => setPaymentMethod(e.target.value)}
+                          className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-800 focus:border-blue-800"
+                        >
+                          {/* Only show off-chain payment methods, exclude crypto */}
+                          {/* ✅ Check if PayPal is enabled by admin */}
+                          {enablePayPal && UserIdentifier.getAvailableOffChainPaymentMethods(user).includes("paypal") && (
+                            <option value="paypal">PayPal</option>
+                          )}
+                          {UserIdentifier.getAvailableOffChainPaymentMethods(user).length === 0 && (
+                            <option value="">No payment methods available</option>
+                          )}
+                        </select>
+                        {UserIdentifier.getAvailableOffChainPaymentMethods(user).length === 0 && (
+                          <p className="text-sm text-red-600 mt-1">
+                            Please onboard a payment method (PayPal, etc.) in Settings to purchase off-chain artworks.
+                          </p>
+                        )}
+                        <p className="text-sm text-gray-500 mt-1">
+                          {paymentMethod === "paypal"
+                            ? "Pay with PayPal - Direct checkout, no account needed"
+                            : "Select a payment method"}
+                        </p>
+                      </>
+                    );
+                  }
+                })()}
               </div>
 
               {/* Simulation Results */}

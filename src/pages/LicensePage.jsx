@@ -11,6 +11,8 @@ import {
   Percent,
   CreditCard,
   Wallet,
+  Database,
+  Palette,
 } from "lucide-react";
 import LoadingSpinner from "../components/common/LoadingSpinner";
 import { Button } from "@mui/material";
@@ -18,9 +20,9 @@ import { useForm } from "react-hook-form";
 import { yupResolver } from "@hookform/resolvers/yup";
 import * as yup from "yup";
 import { artworksAPI, licensesAPI } from "../services/api";
-import { UserIdentifier, CurrencyConverter } from "../utils/currencyUtils";
+import { UserIdentifier, CurrencyConverter, ArtworkStatus } from "../utils/currencyUtils";
+import { useSettings } from "../context/SettingsContext";
 import toast from "react-hot-toast";
-import IPFSImage from "../components/common/IPFSImage";
 
 const schema = yup.object({
   license_type: yup
@@ -35,8 +37,9 @@ const schema = yup.object({
 const LicensePage = () => {
   const { tokenId } = useParams();
   const navigate = useNavigate();
-  const { account, isCorrectNetwork, sendTransaction } = useWeb3();
+  const { account, isCorrectNetwork, sendTransaction, connectWallet, switchToSepolia } = useWeb3();
   const { isAuthenticated, user } = useAuth();
+  const { enablePayPal, enableCrypto } = useSettings();
 
   const [artwork, setArtwork] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -77,10 +80,45 @@ const LicensePage = () => {
         if (artworkResponse) {
           setArtwork(artworkResponse);
 
+          // ✅ Check if all payment methods are disabled
+          if (!enableCrypto && !enablePayPal) {
+            setError("All payment methods are currently disabled by the administrator. Please contact support or try again later.");
+            return;
+          }
+          
+          // ✅ Set payment method based on artwork registration status
+          const isOnChain = ArtworkStatus.isOnChainArtwork(artworkResponse);
+          
+          if (isOnChain) {
+            // On-chain artworks: MUST use crypto
+            if (!enableCrypto) {
+              setError("Crypto payments are currently disabled by the administrator. This artwork requires crypto payment as it is registered on blockchain.");
+              return;
+            }
+            setPaymentMethod("crypto");
+          } else {
+            // Off-chain artworks: Can ONLY use off-chain payment methods
+            // ✅ Check if PayPal is enabled by admin
+            if (!enablePayPal) {
+              setError("Off-chain payment methods are currently disabled by the administrator. Please contact support or try again later.");
+              return;
+            }
+            
+            const availableOffChainMethods = UserIdentifier.getAvailableOffChainPaymentMethods(user);
+            if (availableOffChainMethods.includes("paypal") && enablePayPal) {
+              setPaymentMethod("paypal");
+            } else if (availableOffChainMethods.length > 0) {
+              setPaymentMethod(availableOffChainMethods[0]);
+            } else {
+              setPaymentMethod("paypal"); // Default fallback
+            }
+          }
+
           // Check if current user is the owner
-          if (userIdentifier && artworkResponse.owner_address) {
+          if (userIdentifier) {
             const isCryptoOwner =
               account &&
+              artworkResponse.owner_address &&
               artworkResponse.owner_address.toLowerCase() ===
                 account.toLowerCase();
             const isPayPalOwner = userIdentifier === artworkResponse.owner_id;
@@ -155,15 +193,93 @@ const LicensePage = () => {
   }, [tokenId, account, userIdentifier]);
 
   const handlePurchaseLicense = async (data) => {
-    // For PayPal, authentication is handled differently
-    if (paymentMethod === "crypto" && (!isAuthenticated || !account)) {
-      setError("Please connect your wallet");
+    // ✅ Handle PayPal payment method
+    if (paymentMethod === "paypal") {
+      // ✅ Check if PayPal is enabled by admin
+      if (!enablePayPal) {
+        toast.error("PayPal payments are currently disabled by the administrator.");
+        setError("PayPal payments are currently disabled. Please use crypto payment instead.");
+        return;
+      }
+      
+      if (!isAuthenticated) {
+        setError("Please log in to purchase a license");
+        return;
+      }
+
+      if (isOwner) {
+        setError("You cannot purchase a license for your own artwork");
+        return;
+      }
+
+      if (!artwork || artwork.price <= 0) {
+        setError("Artwork price is not set or invalid");
+        return;
+      }
+
+      setPurchasing(true);
+      setError(null);
+
+      try {
+        const prepToast = toast.loading("Preparing PayPal payment...");
+
+        const licenseResponse = await licensesAPI.purchasePaypal({
+          token_id: parseInt(tokenId),
+          license_type: data.license_type,
+        });
+
+        toast.dismiss(prepToast);
+
+        if (!licenseResponse.success) {
+          throw new Error(licenseResponse.detail || licenseResponse.error || "Failed to prepare PayPal payment");
+        }
+
+        console.log("PayPal license purchase response:", licenseResponse);
+
+        // Redirect to PayPal
+        if (licenseResponse.approval_url) {
+          toast.success("Redirecting to PayPal...");
+          window.location.href = licenseResponse.approval_url;
+        } else {
+          throw new Error("PayPal approval URL not received");
+        }
+      } catch (err) {
+        console.error("PayPal license purchase failed:", err);
+        toast.dismiss();
+        setError(err.message || "Failed to initiate PayPal payment");
+        setPurchasing(false);
+      }
+      return; // Exit early for PayPal flow
+    }
+
+    // ✅ Handle Crypto payment method (existing blockchain flow)
+    // Validate that crypto is only used for on-chain artworks
+    if (artwork && !ArtworkStatus.isOnChainArtwork(artwork)) {
+      setError("Off-chain artworks can only be licensed with off-chain payment methods (PayPal, etc.)");
+      setPurchasing(false);
+      return;
+    }
+    
+    if (!isAuthenticated) {
+      setError("Please log in to purchase a license");
       return;
     }
 
-    if (paymentMethod === "crypto" && !isCorrectNetwork) {
-      setError("Please switch to Sepolia testnet");
-      return;
+    // Check wallet connection first (for crypto payments)
+    if (paymentMethod === "crypto") {
+      if (!account) {
+        toast.error("Please connect your wallet to proceed with the purchase");
+        setError("Wallet not connected. Please connect your wallet to purchase this license.");
+        const connected = await connectWallet();
+        if (!connected) return;
+      }
+
+      if (!isCorrectNetwork) {
+        toast.error("Please switch to Sepolia testnet to proceed with the purchase");
+        setError("Wrong network. Please switch to Sepolia testnet to purchase licenses.");
+        const switched = await switchToSepolia();
+        if (!switched) return;
+      }
     }
 
     if (isOwner) {
@@ -476,15 +592,48 @@ const LicensePage = () => {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
         {/* Artwork Details */}
         <div className="bg-white rounded-lg shadow-md overflow-hidden">
-          <div className="bg-gray-100 rounded-lg overflow-hidden aspect-square flex items-center justify-center">
+          <div className="bg-gray-100 rounded-lg overflow-hidden aspect-square flex items-center justify-center relative">
             {artwork ? (
-              <IPFSImage
-                ipfsUri={artwork.metadata_uri}
-                tokenId={artwork.token_id}
-                alt={artwork.title || `Artwork ${artwork.token_id}`}
-                className="w-full h-full object-cover"
-                showFallbackInfo={true}
-              />
+              (() => {
+                // Get image URL from database (GridFS) instead of IPFS
+                const baseUrl = import.meta.env.VITE_BASE_URL_BACKEND || '';
+                const cleanBaseUrl = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
+                const imageUrl = artwork.token_id 
+                  ? `${cleanBaseUrl}/artwork/${artwork.token_id}/image`
+                  : null;
+
+                return imageUrl ? (
+                  <>
+                    {/* DB Badge - indicates image is fetched from database */}
+                    <div className="absolute top-2 right-2 z-20">
+                      <div className="bg-blue-500 text-white text-xs px-2 py-1 rounded-full flex items-center shadow-md">
+                        <Database className="w-3 h-3 mr-1" />
+                        DB
+                      </div>
+                    </div>
+                    <img
+                      src={imageUrl}
+                      alt={artwork.title || `Artwork ${artwork.token_id}`}
+                      className="w-full h-full object-cover"
+                      onError={(e) => {
+                        // Hide image and show placeholder on error
+                        e.target.style.display = 'none';
+                        const placeholder = e.target.parentElement.querySelector('.image-placeholder');
+                        if (placeholder) placeholder.style.display = 'flex';
+                      }}
+                    />
+                    <div className="image-placeholder text-center absolute inset-0 flex flex-col items-center justify-center" style={{ display: 'none' }}>
+                      <Palette className="w-12 h-12 text-gray-400 mx-auto mb-2" />
+                      <p className="text-sm text-gray-500">Image unavailable</p>
+                    </div>
+                  </>
+                ) : (
+                  <div className="text-center">
+                    <Shield className="w-16 h-16 text-gray-400 mx-auto mb-2" />
+                    <p className="text-gray-500">Artwork #{tokenId}</p>
+                  </div>
+                );
+              })()
             ) : (
               <div className="text-center">
                 <Shield className="w-16 h-16 text-gray-400 mx-auto mb-2" />
@@ -580,16 +729,6 @@ const LicensePage = () => {
                 Please log in to purchase a license.
               </p>
             </div>
-          ) : paymentMethod === "crypto" && !isCorrectNetwork ? (
-            <div className="text-center py-8">
-              <AlertTriangle className="w-12 h-12 text-orange-500 mx-auto mb-4" />
-              <h4 className="text-lg font-semibold text-gray-900 mb-2">
-                Wrong Network
-              </h4>
-              <p className="text-gray-600">
-                Please switch to Sepolia testnet to purchase licenses.
-              </p>
-            </div>
           ) : isOwner ? (
             <div className="text-center py-8">
               <Info className="w-12 h-12 text-blue-500 mx-auto mb-4" />
@@ -659,19 +798,85 @@ const LicensePage = () => {
                 <label className="block text-sm font-medium text-gray-700 mb-2">
                   Payment Method
                 </label>
-                <select
-                  value={paymentMethod}
-                  onChange={(e) => setPaymentMethod(e.target.value)}
-                  className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-800 focus:border-blue-800"
-                >
-                  <option value="crypto">MetaMask (Crypto)</option>
-                  <option value="paypal">PayPal</option>
-                </select>
-                <p className="text-sm text-gray-500 mt-1">
-                  {paymentMethod === "crypto"
-                    ? "Purchase license on blockchain using MetaMask"
-                    : "Purchase license using PayPal (no crypto wallet needed)"}
-                </p>
+                {artwork && (() => {
+                  // ✅ Check if all payment methods are disabled
+                  if (!enableCrypto && !enablePayPal) {
+                    return (
+                      <div className="w-full px-4 py-3 border border-red-300 rounded-lg bg-red-50">
+                        <p className="text-red-700 text-sm font-medium">
+                          All payment methods are currently disabled by the administrator. Please contact support.
+                        </p>
+                      </div>
+                    );
+                  }
+                  
+                  if (ArtworkStatus.isOnChainArtwork(artwork)) {
+                    // On-chain artworks: Only show crypto
+                    if (!enableCrypto) {
+                      return (
+                        <div className="w-full px-4 py-3 border border-red-300 rounded-lg bg-red-50">
+                          <p className="text-red-700 text-sm font-medium">
+                            Crypto payments are currently disabled. This artwork requires crypto payment as it is registered on blockchain.
+                          </p>
+                        </div>
+                      );
+                    }
+                    return (
+                      <div>
+                        <select
+                          value={paymentMethod}
+                          onChange={(e) => setPaymentMethod(e.target.value)}
+                          className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-800 focus:border-blue-800"
+                          disabled
+                        >
+                          <option value="crypto">MetaMask (Crypto)</option>
+                        </select>
+                        <p className="text-sm text-gray-500 mt-1">
+                          Purchase license on blockchain using MetaMask - Required for on-chain artworks
+                        </p>
+                      </div>
+                    );
+                  } else {
+                    // Off-chain artworks: Show ONLY off-chain payment methods
+                    if (!enablePayPal) {
+                      return (
+                        <div className="w-full px-4 py-3 border border-red-300 rounded-lg bg-red-50">
+                          <p className="text-red-700 text-sm font-medium">
+                            Off-chain payment methods are currently disabled by the administrator. Please contact support.
+                          </p>
+                        </div>
+                      );
+                    }
+                    return (
+                      <div>
+                        <select
+                          value={paymentMethod}
+                          onChange={(e) => setPaymentMethod(e.target.value)}
+                          className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-800 focus:border-blue-800"
+                        >
+                          {/* Only show off-chain payment methods, exclude crypto */}
+                          {/* ✅ Check if PayPal is enabled by admin */}
+                          {enablePayPal && UserIdentifier.getAvailableOffChainPaymentMethods(user).includes("paypal") && (
+                            <option value="paypal">PayPal</option>
+                          )}
+                          {UserIdentifier.getAvailableOffChainPaymentMethods(user).length === 0 && (
+                            <option value="">No payment methods available</option>
+                          )}
+                        </select>
+                        {UserIdentifier.getAvailableOffChainPaymentMethods(user).length === 0 && (
+                          <p className="text-sm text-red-600 mt-1">
+                            Please onboard a payment method (PayPal, etc.) in Settings to purchase licenses for off-chain artworks.
+                          </p>
+                        )}
+                        <p className="text-sm text-gray-500 mt-1">
+                          {paymentMethod === "paypal"
+                            ? "Purchase license using PayPal (no crypto wallet needed)"
+                            : "Select a payment method"}
+                        </p>
+                      </div>
+                    );
+                  }
+                })()}
               </div>
 
               {/* License Type Description */}

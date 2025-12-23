@@ -115,21 +115,8 @@ const Wallets = () => {
     return CurrencyConverter.formatEth(amount);
   };
 
-  // Redirect if not authenticated
-  if (isAuthenticated && UserIdentifier.isCryptoUser(user) && !isWalletConnected) {
-    return (
-      <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
-        <div className="text-center bg-yellow-50 border border-yellow-200 rounded-lg p-8">
-          <h2 className="text-2xl font-bold text-gray-900 mb-4">
-            Wallet Connection Required
-          </h2>
-          <p className="text-gray-600 mb-6">
-            Please connect your MetaMask wallet to view royalty information.
-          </p>
-        </div>
-      </div>
-    );
-  }
+  // ✅ Remove blocking - users can view wallet page with any payment method
+  // Show wallet section if user has wallet, show PayPal section if user has PayPal
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -139,7 +126,7 @@ const Wallets = () => {
           Manage your earnings and withdraw funds
         </p>
         <p className="mt-1 text-xs text-gray-400">
-          User: {userIdentifier} ({UserIdentifier.isPayPalUser(user) ? 'PayPal' : 'Crypto'})
+          User: {userIdentifier} (Methods: {UserIdentifier.getAvailablePaymentMethods(user).join(', ') || 'None'})
         </p>
       </div>
 
@@ -316,7 +303,7 @@ const Wallets = () => {
               <h3 className="text-lg font-medium text-gray-900">Payment Methods</h3>
             </div>
             <div className="p-6">
-              {UserIdentifier.isCryptoUser(user) && (
+              {UserIdentifier.hasWalletAddress(user) && (
                 <div className="mb-6">
                   <h4 className="text-sm font-medium text-gray-900 mb-2">Connected Wallet</h4>
                   <div className="flex items-center p-4 bg-gray-50 rounded-lg">
@@ -336,7 +323,7 @@ const Wallets = () => {
                 </div>
               )}
 
-              {UserIdentifier.isPayPalUser(user) && (
+              {UserIdentifier.hasPaymentMethod(user, "paypal") && (
                 <div className="mb-6">
                   <h4 className="text-sm font-medium text-gray-900 mb-2">PayPal Account</h4>
                   <div className="flex items-center p-4 bg-yellow-50 rounded-lg">

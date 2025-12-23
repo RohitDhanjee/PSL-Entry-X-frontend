@@ -117,18 +117,20 @@ const UploadArtworks = () => {
   const navigate = useNavigate();
   const { enableCrypto, enablePayPal, loading: settingsLoading } = useSettings();
   // Automatically switch payment method based on what is enabled
+  // ✅ Auto-select registration method based on available payment options
   useEffect(() => {
     if (!settingsLoading) {
       if (enableCrypto && !enablePayPal) {
-        setPaymentMethod("crypto");
+        setRegistrationMethod("on-chain");
       } else if (!enableCrypto && enablePayPal) {
-        setPaymentMethod("paypal");
+        setRegistrationMethod("off-chain");
       }
+      // If both are enabled, keep current selection or default to "on-chain"
     }
   }, [enableCrypto, enablePayPal, settingsLoading]);
 
-  const { account, sendTransaction, isCorrectNetwork } = useWeb3();
-  const { isAuthenticated, isWalletConnected, user } = useAuth();
+  const { account, sendTransaction, isCorrectNetwork, connectWallet, switchToSepolia } = useWeb3();
+  const { isAuthenticated, isWalletConnected, user, connectPayPal } = useAuth();
 
   const loyaltyPercentage = [
     { id: 1, percentage: "5%", value: 500 },
@@ -177,7 +179,7 @@ const UploadArtworks = () => {
   const [validationPassed, setValidationPassed] = useState(false);
   const [validationError, setValidationError] = useState(null);
   const [existingArtworkDetails, setExistingArtworkDetails] = useState(null);
-  const [paymentMethod, setPaymentMethod] = useState("crypto");
+  const [registrationMethod, setRegistrationMethod] = useState("on-chain"); // NEW: "on-chain" or "off-chain"
 
   const {
     register,
@@ -254,8 +256,20 @@ const UploadArtworks = () => {
     }
   }, []);
 
+  // ✅ Clear draft when registration is complete
+  useEffect(() => {
+    if (currentStep === "complete") {
+      localStorage.removeItem('artwork_upload_draft');
+    }
+  }, [currentStep]);
+
   // ✅ AUTO-SAVE: Runs whenever important data changes
   useEffect(() => {
+    // Don't save draft if we're on the complete step (registration finished)
+    if (currentStep === "complete") {
+      return;
+    }
+
     // Only save if there is at least a title or a file
     const currentValues = watch(); // Get all form values
     
@@ -289,6 +303,7 @@ const UploadArtworks = () => {
       }
     }
   }, [
+    currentStep,
     watch('title'), 
     watch('description'), 
     watch('price'),
@@ -830,22 +845,118 @@ const UploadArtworks = () => {
     }
   };
 
+  // Handle PayPal connection directly
+  const handleConnectPayPalNow = async () => {
+    if (!isAuthenticated) {
+      toast.error('Please log in first to connect your PayPal account');
+      return;
+    }
+
+    try {
+      const token = localStorage.getItem('token');
+      const response = await fetch(
+        `${import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_BASE_URL_BACKEND}/paypal/onboard-seller`,
+        {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${token}`,
+            'Content-Type': 'application/json'
+          },
+          credentials: 'include'
+        }
+      );
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        let errorMessage = 'Failed to start PayPal onboarding';
+
+        try {
+          const errorData = JSON.parse(errorText);
+          errorMessage = errorData.detail || errorMessage;
+        } catch (e) {
+          errorMessage = errorText || errorMessage;
+        }
+
+        throw new Error(errorMessage);
+      }
+
+      const data = await response.json();
+
+      // Check for different possible response structures
+      if (data.onboarded || data.merchant_id) {
+        // Already onboarded
+        await connectPayPal(data.merchant_id);
+        toast.success('PayPal account already connected!');
+      } else if (data.signup_url || data.approve_url) {
+        // Start onboarding process
+        sessionStorage.setItem('paypal_onboarding', 'true');
+        // Store the current page URL to return to after PayPal onboarding
+        const returnUrl = location.pathname + location.search;
+        console.log('🔗 Storing return URL for PayPal onboarding:', returnUrl);
+        sessionStorage.setItem('paypal_return_url', returnUrl);
+        window.location.href = data.signup_url || data.approve_url;
+      } else {
+        console.log('PayPal response:', data);
+        throw new Error('Invalid response from server - no onboarding URL provided');
+      }
+    } catch (error) {
+      console.error('PayPal connection failed:', error);
+      toast.error('Failed to connect PayPal: ' + error.message);
+    }
+  };
+
   // Enhanced submit function with categories and price
   const onSubmit = async (data) => {
-    // Check payment method requirements
-    if (paymentMethod === "crypto") {
-      if (!isCorrectNetwork || !account) {
+    console.log("Form submitted with data:", data);
+    console.log("Validation passed:", validationPassed);
+    console.log("Registration method:", registrationMethod);
+    
+    // ✅ Check requirements based on registration method and provide helpful guidance
+    if (registrationMethod === "on-chain") {
+      if (!account) {
         toast.error(
-          !isCorrectNetwork
-            ? "Please switch to Sepolia testnet first"
-            : "Wallet not connected"
+          "Wallet not connected. Please connect your MetaMask wallet to register on-chain.",
+          { duration: 5000 }
         );
+        // Try to connect automatically
+        const connected = await connectWallet();
+        if (!connected) return;
+      }
+      
+      if (!isCorrectNetwork) {
+        toast.error(
+          "Please switch to Sepolia testnet to register on-chain.",
+          { duration: 5000 }
+        );
+        const switched = await switchToSepolia();
+        if (!switched) return;
+      }
+    } else if (registrationMethod === "off-chain") {
+      // Check if user has at least one off-chain payment method
+      const availableMethods = UserIdentifier.getAvailableOffChainPaymentMethods(user);
+      if (availableMethods.length === 0) {
+        toast.error(
+          "No payment method available. Please onboard at least one payment method (PayPal, Stripe, etc.) in Settings first.",
+          { duration: 6000 }
+        );
+        // Optionally navigate to settings
+        const goToSettings = window.confirm(
+          "Would you like to go to Settings to onboard a payment method now?"
+        );
+        if (goToSettings) {
+          navigate("/dashboard/settings");
+        }
         return;
       }
     }
 
     if (!validationPassed) {
-      toast.error("Image validation failed. Cannot proceed with upload.");
+      toast.error("Image validation failed. Cannot proceed with upload. Please go back to upload step.");
+      return;
+    }
+
+    if (!uploadedFile) {
+      toast.error("No image file found. Please upload an image first.");
       return;
     }
 
@@ -865,7 +976,7 @@ const UploadArtworks = () => {
       const formData = new FormData();
       formData.append("title", data.title);
       formData.append("description", data.description || "");
-      formData.append("payment_method", paymentMethod);
+      formData.append("registration_method", registrationMethod); // NEW: Use registration_method
       formData.append("royalty_percentage", data.royalty_percentage.toString());
       formData.append("price", finalPrice.toString());
       formData.append("medium_category", data.medium_category);
@@ -894,7 +1005,16 @@ const UploadArtworks = () => {
       } catch (error) {
         toast.dismiss(prepToast);
 
+        // ✅ Check for PayPal onboarding error
         if (
+          error.message.includes("onboarding required") ||
+          error.message.includes("onboarding") ||
+          error.response?.data?.detail?.includes("onboarding")
+        ) {
+          throw new Error(
+            "PayPal seller onboarding required. Please complete PayPal onboarding in Settings before registering artworks."
+          );
+        } else if (
           error.message.includes("timeout") ||
           error.message.includes("timed out")
         ) {
@@ -910,7 +1030,9 @@ const UploadArtworks = () => {
             "Server configuration error. Please contact support."
           );
         } else {
-          throw error;
+          // ✅ Show the actual error message from backend
+          const errorMessage = error.response?.data?.detail || error.message || "Registration failed";
+          throw new Error(errorMessage);
         }
       }
 
@@ -927,18 +1049,21 @@ const UploadArtworks = () => {
         }
       }
 
-      // ✅ PHASE 2 FIX: Handle PayPal response - No onboarding needed
-      if (preparation.payment_method === "paypal") {
+      // ✅ Handle off-chain registration (PayPal) - NEW: Check registration_method first
+      const regMethod = preparation.registration_method || preparation.payment_method; // Backward compatibility
+      if (regMethod === "off-chain" || regMethod === "paypal") {
         // Direct PayPal checkout - no onboarding required
         if (preparation.order_data?.approval_url) {
+          // Clear draft before redirecting to PayPal
+          localStorage.removeItem('artwork_upload_draft');
           window.location.href = preparation.order_data.approval_url;
           return;
         }
         throw new Error("PayPal approval URL not provided");
       }
 
-      // Handle MetaMask flow (existing code)
-      if (preparation.payment_method === "crypto") {
+      // Handle on-chain registration (MetaMask flow) - NEW: Check registration_method first
+      if (regMethod === "on-chain" || regMethod === "crypto") {
         if (!preparation.transaction_data) {
           throw new Error("Backend did not return transaction data");
         }
@@ -1079,13 +1204,19 @@ const UploadArtworks = () => {
   };
 
   const handleUpload = async () => {
-    const isValid = await trigger("image");
-    if (isValid && validationPassed) {
+    // ✅ Check if validation has passed (duplicate, AI, face checks)
+    if (validationPassed && uploadedFile) {
+      // ✅ Also verify form field is set (for form consistency)
+      if (!watch("image")) {
+        setValue("image", uploadedFile, { shouldValidate: false });
+      }
       setCurrentStep("details");
-    } else if (isValid && !validationPassed) {
+    } else if (!validationPassed) {
       toast.error(
         "Please wait for validation checks to complete or fix validation issues"
       );
+    } else if (!uploadedFile) {
+      toast.error("Please upload an image first");
     }
   };
 
@@ -1290,7 +1421,7 @@ const UploadArtworks = () => {
                   className="absolute top-0 right-0 -mt-2 -mr-2 bg-red-600 rounded-full p-1 text-white shadow-sm hover:bg-red-700 focus:outline-none"
                   onClick={handleRemoveFile}
                 >
-                  <X className="h-4 w-4" />
+                  <X className="h-4 w-4 text-white" />
                 </button>
               </div>
             ) : (
@@ -1399,7 +1530,25 @@ const UploadArtworks = () => {
   );
 
   const renderDetailsStep = () => (
-    <form onSubmit={handleSubmit(onSubmit)} className="mt-6 space-y-6">
+    <form 
+      onSubmit={handleSubmit(
+        onSubmit,
+        (errors) => {
+          // ✅ Handle form validation errors
+          console.error("❌ Form validation failed:", errors);
+          const errorFields = Object.keys(errors);
+          if (errorFields.length > 0) {
+            const firstError = errors[errorFields[0]];
+            toast.error(
+              firstError?.message || `Please fix errors in: ${errorFields.join(", ")}`
+            );
+          } else {
+            toast.error("Please fill all required fields correctly.");
+          }
+        }
+      )} 
+      className="mt-6 space-y-6"
+    >
       <div>
         <InputLabel htmlFor="title">Artwork Title *</InputLabel>
         <Input
@@ -1471,7 +1620,7 @@ const UploadArtworks = () => {
       </div>
 
       <div className="mb-6">
-        <InputLabel htmlFor="payment-method">Payment Method *</InputLabel>
+        <InputLabel htmlFor="registration-method">Registration Method *</InputLabel>
         
         {/* 👇 REPLACED LOGIC START */}
         {!enableCrypto && !enablePayPal ? (
@@ -1481,26 +1630,101 @@ const UploadArtworks = () => {
            </div>
         ) : (
           <select
-            id="payment-method"
-            value={paymentMethod}
-            onChange={(e) => setPaymentMethod(e.target.value)}
+            id="registration-method"
+            value={registrationMethod}
+            onChange={(e) => setRegistrationMethod(e.target.value)}
             className="block w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-purple-500 focus:border-purple-500"
           >
             {enableCrypto && (
-              <option value="crypto">MetaMask (Crypto)</option>
+              <option value="on-chain">On-chain (Blockchain)</option>
             )}
             {enablePayPal && (
-              <option value="paypal">PayPal</option>
+              <option value="off-chain">Off-chain (PayPal)</option>
             )}
           </select>
         )}
         {/* 👆 REPLACED LOGIC END */}
 
         <p className="mt-1 text-xs text-gray-500">
-          {paymentMethod === "crypto"
-            ? "Register on blockchain using MetaMask (requires ETH for gas fees)"
-            : "Pay with PayPal - Direct checkout, no account needed"}
+          {registrationMethod === "on-chain"
+            ? "Register on blockchain using MetaMask (requires ETH for gas fees only)"
+            : "Register off-chain with PayPal payment. You can register on blockchain later from your dashboard."}
         </p>
+        
+        {/* ✅ Show requirements based on selected method */}
+        {registrationMethod === "on-chain" && requiresWallet && (
+          <div className="mt-3 p-3 bg-yellow-50 border border-yellow-200 rounded-lg">
+            <p className="text-sm text-yellow-800 font-medium mb-1">
+              ⚠️ Wallet Connection Required
+            </p>
+            <p className="text-xs text-yellow-700">
+              To register on-chain, you need to:
+            </p>
+            <ul className="text-xs text-yellow-700 mt-1 ml-4 list-disc">
+              <li>Connect your MetaMask wallet</li>
+              <li>Switch to Sepolia testnet</li>
+              <li>Have ETH for gas fees (registration fee is free, only gas required)</li>
+            </ul>
+            {!isWalletConnected && (
+              <button
+                onClick={async () => {
+                  const connected = await connectWallet();
+                  if (connected && !isCorrectNetwork) {
+                    await switchToSepolia();
+                  }
+                }}
+                className="mt-2 px-3 py-1 text-xs bg-yellow-600 text-white rounded hover:bg-yellow-700"
+              >
+                Connect Wallet
+              </button>
+            )}
+          </div>
+        )}
+        
+        {registrationMethod === "off-chain" && requiresOffChainMethod && (
+          <div className="mt-3 p-3 bg-yellow-50 border border-yellow-200 rounded-lg">
+            <p className="text-sm text-yellow-800 font-medium mb-1">
+              ⚠️ Payment Method Required
+            </p>
+            <p className="text-xs text-yellow-700">
+              To register off-chain, you need to onboard at least one payment method:
+            </p>
+            <ul className="text-xs text-yellow-700 mt-1 ml-4 list-disc">
+              <li>PayPal (recommended)</li>
+              <li>Stripe (coming soon)</li>
+              <li>Other payment methods (coming soon)</li>
+            </ul>
+            <button
+              onClick={handleConnectPayPalNow}
+              className="mt-2 px-3 py-1 text-xs bg-yellow-600 text-white rounded hover:bg-yellow-700"
+            >
+              <span className="text-white">Connect PayPal Now</span>
+            </button>
+          </div>
+        )}
+        
+        {/* ✅ Show success message when requirements are met */}
+        {registrationMethod === "on-chain" && !requiresWallet && (
+          <div className="mt-3 p-3 bg-green-50 border border-green-200 rounded-lg">
+            <p className="text-sm text-green-800 font-medium">
+              ✅ Ready to register on-chain
+            </p>
+            <p className="text-xs text-green-700 mt-1">
+              Your wallet is connected and ready. You can proceed with registration.
+            </p>
+          </div>
+        )}
+        
+        {registrationMethod === "off-chain" && !requiresOffChainMethod && (
+          <div className="mt-3 p-3 bg-green-50 border border-green-200 rounded-lg">
+            <p className="text-sm text-green-800 font-medium">
+              ✅ Ready to register off-chain
+            </p>
+            <p className="text-xs text-green-700 mt-1">
+              You have payment methods available. You can proceed with registration.
+            </p>
+          </div>
+        )}
       </div>
 
       <div>
@@ -1742,7 +1966,30 @@ const UploadArtworks = () => {
         color="secondary"
         fullWidth
         className="!font-bold"
-        disabled={isSubmitting || !validationPassed}
+        disabled={isSubmitting}
+        onClick={(e) => {
+          // ✅ Log for debugging
+          console.log("Register button clicked:", {
+            registrationMethod,
+            validationPassed,
+            isSubmitting,
+            formData: watch(),
+            errors: errors,
+            hasImage: !!uploadedFile
+          });
+          
+          // ✅ Prevent form submission if validation hasn't passed
+          if (!validationPassed) {
+            e.preventDefault();
+            e.stopPropagation();
+            toast.error("Please complete image validation first. Go back to upload step.");
+            return false;
+          }
+          
+          // ✅ Let React Hook Form handle form validation
+          // Don't prevent default - let the form submit naturally
+          console.log("Allowing form submission...");
+        }}
       >
         {isSubmitting ? (
           <div className="flex items-center justify-center">
@@ -1750,7 +1997,7 @@ const UploadArtworks = () => {
             <span className="ml-2">Registering...</span>
           </div>
         ) : (
-          `Register Your Artwork (${paymentMethod === 'crypto' ? 'Crypto' : 'PayPal'})`
+          `Register Your Artwork (${registrationMethod === 'on-chain' ? 'On-chain' : 'Off-chain'})`
         )}
       </Button>
     </form>
@@ -1852,6 +2099,8 @@ const UploadArtworks = () => {
           color="secondary"
           fullWidth
           onClick={() => {
+            // Clear draft from localStorage
+            localStorage.removeItem('artwork_upload_draft');
             setCurrentStep("upload");
             reset();
             setUploadedFile(null);
@@ -1877,20 +2126,10 @@ const UploadArtworks = () => {
     </div>
   );
 
-  if (isAuthenticated && UserIdentifier.isCryptoUser(user) && !isWalletConnected) {
-    return (
-      <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
-        <div className="text-center bg-yellow-50 border border-yellow-200 rounded-lg p-8">
-          <h2 className="text-2xl font-bold text-gray-900 mb-4">
-            Wallet Connection Required
-          </h2>
-          <p className="text-gray-600 mb-6">
-            Please connect your MetaMask wallet to register artworks.
-          </p>
-        </div>
-      </div>
-    );
-  }
+  // ✅ Don't block access - show requirements during registration flow instead
+  const requiresWallet = registrationMethod === "on-chain" && !isWalletConnected;
+  const requiresOffChainMethod = registrationMethod === "off-chain" && 
+    UserIdentifier.getAvailableOffChainPaymentMethods(user).length === 0;
 
   return (
     <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8">

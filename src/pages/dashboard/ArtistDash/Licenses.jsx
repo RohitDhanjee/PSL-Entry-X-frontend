@@ -91,16 +91,27 @@ const Licenses = () => {
       }
       
       // Filter and validate licenses for the new contract structure
+      // ✅ Support both crypto (with addresses) and PayPal (with user IDs) licenses
       const validLicenses = userLicenses.filter(license => {
-        const isValid = license && 
+        // Check basic required fields
+        const hasBasicFields = license && 
                (license.license_id !== undefined) &&
                license.token_id !== undefined &&
-               license.license_type &&
-               (license.buyer_address || license.licensee_address) &&
-               (license.owner_address || license.licensor_address);
+               license.license_type;
+        
+        // ✅ For crypto licenses: require addresses
+        // ✅ For PayPal licenses: require buyer_id/owner_id (addresses can be empty)
+        const hasCryptoAddresses = (license.buyer_address || license.licensee_address) &&
+                                   (license.owner_address || license.licensor_address);
+        const hasPaypalIds = license.buyer_id && license.owner_id;
+        
+        const isValid = hasBasicFields && (hasCryptoAddresses || hasPaypalIds);
         
         if (!isValid) {
           console.warn("Filtering out invalid license:", license);
+          console.warn("  - hasBasicFields:", hasBasicFields);
+          console.warn("  - hasCryptoAddresses:", hasCryptoAddresses);
+          console.warn("  - hasPaypalIds:", hasPaypalIds);
         }
         return isValid;
       });
@@ -209,7 +220,8 @@ const Licenses = () => {
 
   // Function to revoke license (only for licensor view)
   const handleRevokeLicense = async (licenseId) => {
-    if (!isCorrectNetwork && UserIdentifier.isCryptoUser(user)) {
+    // ✅ Check network only if user has wallet (capability-based)
+    if (!isCorrectNetwork && UserIdentifier.hasWalletAddress(user) && isWalletConnected) {
       toast.error("Please switch to Sepolia testnet first");
       return;
     }
@@ -342,21 +354,8 @@ const Licenses = () => {
     return methodInfo[method] || { label: method, icon: FileText, color: "bg-gray-100 text-gray-800" };
   };
 
-  if (isAuthenticated && UserIdentifier.isCryptoUser(user) && !isWalletConnected) {
-    return (
-      <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
-        <div className="text-center bg-yellow-50 border border-yellow-200 rounded-lg p-8">
-          <AlertTriangle className="w-12 h-12 text-yellow-500 mx-auto mb-4" />
-          <h2 className="text-2xl font-bold text-gray-900 mb-4">
-            Wallet Connection Required
-          </h2>
-          <p className="text-gray-600 mb-6">
-            Please connect your wallet to manage your licenses.
-          </p>
-        </div>
-      </div>
-    );
-  }
+  // ✅ Removed wallet connection requirement - users can access licenses page without wallet
+  // Licenses can be managed for both crypto and PayPal users, and wallet is only needed for crypto transactions
 
   if (isLoading) {
     return (
@@ -377,7 +376,7 @@ const Licenses = () => {
               Manage your artwork licenses and usage rights
             </p>
             <p className="mt-1 text-xs text-gray-400">
-              User: {userIdentifier} ({UserIdentifier.isPayPalUser(user) ? 'PayPal' : 'Crypto'})
+              User: {userIdentifier} (Methods: {UserIdentifier.getAvailablePaymentMethods(user).join(', ') || 'None'})
             </p>
           </div>
           <div className="mt-4 md:mt-0">
@@ -495,33 +494,33 @@ const Licenses = () => {
       </div>
 
       {/* Licenses Table */}
-      <div className="bg-white rounded-lg shadow-sm border border-gray-200">
-        {filteredLicenses.length === 0 ? (
-          <div className="text-center py-12">
-            <FileText className="w-12 h-12 text-gray-400 mx-auto mb-4" />
-            <p className="text-gray-500 mb-2">
-              {licenses.length === 0 
-                ? `No licenses found as ${viewType}` 
-                : "No licenses match your filters"}
-            </p>
-            <p className="text-gray-400 text-sm">
-              {licenses.length === 0 
-                ? (viewType === "licensee" 
-                   ? "You haven't purchased any licenses yet" 
-                   : "You haven't received any license purchases yet")
-                : "Try adjusting your search or filters"}
-            </p>
-            {licenses.length === 0 && (
-              <div className="mt-4">
-                <a
-                  href="/explorer"
-                  className="inline-flex items-center px-4 py-2 bg-purple-600 text-white text-sm rounded-lg hover:bg-purple-700"
-                >
-                  Browse Artworks
-                </a>
-              </div>
-            )}
-          </div>
+        <div className="bg-white rounded-lg shadow-sm border border-gray-200">
+          {filteredLicenses.length === 0 ? (
+            <div className="text-center py-12">
+              <FileText className="w-12 h-12 text-gray-400 mx-auto mb-4" />
+              <p className="text-gray-500 mb-2">
+                {licenses.length === 0 
+                  ? `No licenses found as ${viewType}` 
+                  : "No licenses match your filters"}
+              </p>
+              <p className="text-gray-400 text-sm">
+                {licenses.length === 0 
+                  ? (viewType === "licensee" 
+                     ? "You haven't purchased any licenses yet" 
+                     : "You haven't received any license purchases yet")
+                  : "Try adjusting your search or filters"}
+              </p>
+              {licenses.length === 0 && (
+                <div className="mt-4">
+                  <a
+                    href="/explorer"
+                    className="inline-flex items-center px-4 py-2 bg-purple-600 text-white text-sm rounded-lg hover:bg-purple-700"
+                  >
+                    Browse Artworks
+                  </a>
+                </div>
+              )}
+            </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="min-w-full divide-y divide-gray-200">
@@ -565,12 +564,52 @@ const Licenses = () => {
                   const tokenId = license.token_id;
                   const licenseeAddress = license.buyer_address || license.licensee_address;
                   const licensorAddress = license.owner_address || license.licensor_address;
+                  const isPaypal = license.payment_method === "paypal";
+                  const ownerEmail = license.owner_email; // ✅ Owner email for PayPal licenses
+                  const buyerEmail = license.buyer_email; // ✅ Buyer email for PayPal licenses
+                  
+                  // ✅ Debug logging
+                  if (isPaypal && viewType === "licensee" && !ownerEmail) {
+                    console.warn(`⚠️ PayPal license ${licenseId} missing owner_email:`, {
+                      license_id: licenseId,
+                      token_id: tokenId,
+                      payment_method: license.payment_method,
+                      owner_id: license.owner_id,
+                      owner_email: ownerEmail,
+                      full_license: license
+                    });
+                  }
+                  
                   const artworkTitle = license.artwork?.title || `Token #${tokenId}`;
                   const typeDisplay = getLicenseTypeDisplay(license.license_type);
                   const statusDisplay = getStatusDisplay(license);
                   const paymentDisplay = getPaymentMethodDisplay(license.payment_method || 'crypto');
                   const timeRemaining = calculateTimeRemaining(license.end_date);
                   const duration = license.duration_days || 30;
+                  
+                  // ✅ Determine what to display in the Owner/Buyer column
+                  let ownerDisplay = "Unknown";
+                  if (viewType === "licensee") {
+                    // Showing licenses I hold - display the licensor (owner/seller)
+                    if (isPaypal && ownerEmail) {
+                      ownerDisplay = ownerEmail;
+                    } else if (licensorAddress) {
+                      ownerDisplay = formatAddress(licensorAddress);
+                    } else if (isPaypal) {
+                      // ✅ Fallback: Try to show owner_id if email not available
+                      ownerDisplay = license.owner_id ? `Owner ID: ${license.owner_id}` : "Unknown Owner";
+                    }
+                  } else {
+                    // Showing licenses I granted - display the licensee (buyer)
+                    if (isPaypal && buyerEmail) {
+                      ownerDisplay = buyerEmail; // ✅ Show buyer email for PayPal licenses
+                    } else if (licenseeAddress) {
+                      ownerDisplay = formatAddress(licenseeAddress);
+                    } else if (isPaypal) {
+                      // ✅ Fallback: Try to show buyer_id if email not available
+                      ownerDisplay = license.buyer_id ? `Buyer ID: ${license.buyer_id}` : "Unknown Buyer";
+                    }
+                  }
                   
                   return (
                     <tr key={licenseId} className="hover:bg-gray-50">
@@ -598,7 +637,7 @@ const Licenses = () => {
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap">
                         <div className="text-sm text-gray-900 font-mono">
-                          {formatAddress(viewType === "licensee" ? licensorAddress : licenseeAddress)}
+                          {ownerDisplay}
                         </div>
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap">
@@ -608,7 +647,7 @@ const Licenses = () => {
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap">
                         <span className={`px-2 py-1 text-xs rounded-full flex items-center space-x-1 ${paymentDisplay.color}`}>
-                          <paymentDisplay.icon className="w-3 h-3" />
+                          {React.createElement(paymentDisplay.icon, { className: "w-3 h-3" })}
                           <span>{paymentDisplay.label}</span>
                         </span>
                       </td>
@@ -639,7 +678,7 @@ const Licenses = () => {
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap">
                         <span className={`px-2 py-1 text-xs rounded-full ${statusDisplay.color} flex items-center space-x-1`}>
-                          <statusDisplay.icon className="w-3 h-3" />
+                          {React.createElement(statusDisplay.icon, { className: "w-3 h-3" })}
                           <span>{statusDisplay.label}</span>
                         </span>
                       </td>
@@ -669,13 +708,13 @@ const Licenses = () => {
                           {viewType === "licensor" && statusDisplay.label === "Active" && (
                             <button
                               onClick={() => handleRevokeLicense(licenseId)}
-                              disabled={!isCorrectNetwork && UserIdentifier.isCryptoUser(user)}
+                              disabled={!isCorrectNetwork && UserIdentifier.hasWalletAddress(user) && isWalletConnected}
                               className={`${
-                                (!isCorrectNetwork && UserIdentifier.isCryptoUser(user))
+                                (!isCorrectNetwork && UserIdentifier.hasWalletAddress(user) && isWalletConnected)
                                   ? "text-gray-400 cursor-not-allowed"
                                   : "text-red-600 hover:text-red-900"
                               }`}
-                              title={(!isCorrectNetwork && UserIdentifier.isCryptoUser(user)) ? "Switch to Sepolia testnet" : "Revoke License"}
+                              title={(!isCorrectNetwork && UserIdentifier.hasWalletAddress(user) && isWalletConnected) ? "Switch to Sepolia testnet" : "Revoke License"}
                             >
                               <XCircle className="w-4 h-4" />
                             </button>

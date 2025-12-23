@@ -58,8 +58,11 @@ const IPFSImage = ({
 
   const hash = extractIPFSHash(ipfsUri);
   const gateways = hash ? getIPFSGateways(hash) : [];
-  const API_BASE = import.meta.env.VITE_API_BASE_URl;
-  const fallbackUrl = tokenId ? `${API_BASE}/api/v1/artwork/${tokenId}/image` : null;
+  // Use the same env variable as api.js
+  const API_BASE = import.meta.env.VITE_BASE_URL_BACKEND;
+  // Ensure API_BASE doesn't already include /api/v1, and construct fallback URL correctly
+  const baseUrl = API_BASE?.endsWith('/api/v1') ? API_BASE.replace('/api/v1', '') : API_BASE;
+  const fallbackUrl = tokenId && baseUrl ? `${baseUrl}/api/v1/artwork/${tokenId}/image` : null;
 
   // Define tryFallback FIRST
   const tryFallback = useCallback(() => {
@@ -95,10 +98,22 @@ const IPFSImage = ({
       setImageUrl(gateways[nextIndex]);
       setIsLoading(true);
     } else {
+      console.warn('❌ All IPFS gateways failed for token', tokenId, {
+        hash: hash,
+        ipfsUri: ipfsUri,
+        'Gateways tried': gateways.length,
+        'Common reasons': [
+          'Content not pinned to IPFS',
+          'Network/firewall blocking IPFS',
+          'Invalid IPFS hash',
+          'Gateway rate limiting',
+          'Content expired/removed from IPFS'
+        ]
+      });
       console.log('All gateways failed, trying fallback');
       tryFallback();
     }
-  }, [currentGatewayIndex, gateways, tryFallback]);
+  }, [currentGatewayIndex, gateways, tryFallback, tokenId, hash, ipfsUri]);
 
   // Then define other functions
   const handleImageLoad = () => {
@@ -115,19 +130,61 @@ const IPFSImage = ({
     }
   };
 
-  const handleImageError = () => {
-    console.log('Image failed to load:', imageUrl);
+  const handleImageError = (event) => {
+    const currentBaseUrl = API_BASE?.endsWith('/api/v1') ? API_BASE.replace('/api/v1', '') : API_BASE;
+    
+    // Extract more error details
+    const errorInfo = {
+      url: imageUrl,
+      usingFallback,
+      tokenId,
+      fallbackUrl,
+      API_BASE,
+      baseUrl: currentBaseUrl,
+      gatewayIndex: currentGatewayIndex,
+      gatewayUrl: gateways[currentGatewayIndex],
+      ipfsHash: hash,
+      ipfsUri: ipfsUri
+    };
+    
+    // Try to get more details from the event
+    if (event && event.target) {
+      errorInfo.errorType = event.type;
+      errorInfo.targetSrc = event.target.src;
+    }
+    
+    console.error('Image failed to load:', errorInfo);
+    
     if (usingFallback) {
-      console.log('Fallback also failed');
+      console.error('Fallback also failed. Check:', {
+        fallbackUrl,
+        'Is backend running?': 'Check http://localhost:8000',
+        'Is endpoint correct?': `/api/v1/artwork/${tokenId}/image`
+      });
       setIsLoading(false);
       setHasError(true);
       if (onError) {
         onError({
           error: 'Fallback image also failed',
-          fallback_attempted: true
+          fallback_attempted: true,
+          fallbackUrl
         });
       }
     } else {
+      // Log IPFS-specific failure reasons
+      console.warn('IPFS Gateway Failed:', {
+        gateway: gateways[currentGatewayIndex],
+        gatewayIndex: currentGatewayIndex,
+        totalGateways: gateways.length,
+        ipfsHash: hash,
+        'Possible reasons': [
+          '1. IPFS content not pinned/available',
+          '2. Network/CORS issues',
+          '3. Gateway rate limiting',
+          '4. Invalid IPFS hash',
+          '5. Content never uploaded to IPFS'
+        ]
+      });
       console.log('Trying next source');
       tryNextGateway();
     }
@@ -153,17 +210,30 @@ const IPFSImage = ({
 
   // DEBUG: Log component state
   useEffect(() => {
-    console.log('IPFSImage state:', {
-      ipfsUri,
-      tokenId,
-      hasFallback,
-      hash,
-      gateways: gateways.length,
-      fallbackUrl,
-      usingFallback,
-      imageUrl
-    });
-  }, [ipfsUri, tokenId, hasFallback, hash, gateways, fallbackUrl, usingFallback, imageUrl]);
+    if (tokenId) {
+      console.log('IPFSImage Debug:', {
+        tokenId,
+        API_BASE,
+        baseUrl,
+        fallbackUrl,
+        'Expected URL': `http://localhost:8000/api/v1/artwork/${tokenId}/image`,
+        hasFallback,
+        ipfsUri: ipfsUri,
+        hash: hash ? `${hash.substring(0, 20)}...` : null,
+        'Hash valid?': hash && (hash.startsWith('Qm') || hash.startsWith('bafy') || hash.startsWith('bafk')),
+        gateways: gateways.length,
+        'First gateway': gateways[0] || 'N/A'
+      });
+      
+      // Warn if IPFS hash looks invalid
+      if (ipfsUri && !hash) {
+        console.warn('⚠️ Could not extract IPFS hash from URI:', ipfsUri);
+      }
+      if (hash && !hash.startsWith('Qm') && !hash.startsWith('bafy') && !hash.startsWith('bafk')) {
+        console.warn('⚠️ IPFS hash format looks invalid:', hash);
+      }
+    }
+  }, [tokenId, API_BASE, baseUrl, fallbackUrl, hasFallback, hash, gateways.length, ipfsUri]);
 
   // Reset when props change
   useEffect(() => {

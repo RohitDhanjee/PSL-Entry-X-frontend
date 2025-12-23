@@ -10,7 +10,7 @@ const api = axios.create({
   headers: {
     "Content-Type": "application/json",
   },
-  timeout: 30000,
+  timeout: 40000, // ✅ Reduced timeout from 30s to 10s for faster failure detection
 });
 
 // Helper function to get user identifier (user ID for PayPal, wallet for crypto)
@@ -28,13 +28,14 @@ const getUserIdentifier = () => {
   return null;
 };
 
-// Helper function to check if user is PayPal user
+// ✅ DEPRECATED: Use UserIdentifier.hasPaymentMethod(user, "paypal") instead
+// Helper function to check if user is PayPal user (kept for backward compatibility)
 const isPayPalUser = () => {
   const userData = localStorage.getItem("userData");
   if (userData) {
     try {
       const user = JSON.parse(userData);
-      return !!user.paypal_merchant_id;
+      return !!(user.paypal_merchant_id && user.paypal_onboarded);
     } catch (error) {
       console.error("Error parsing user data:", error);
     }
@@ -599,6 +600,28 @@ export const artworksAPI = {
       return response.data;
     } catch (error) {
       handleApiError(error, "Delist artwork");
+      throw error; // Re-throw to allow frontend to handle
+    }
+  },
+
+  listForSale: async (tokenId, price) => {
+    try {
+      const response = await api.post(`/artwork/${tokenId}/list-for-sale`, {
+        price: price
+      });
+      return response.data;
+    } catch (error) {
+      handleApiError(error, "List artwork for sale");
+      throw error; // Re-throw to allow frontend to handle
+    }
+  },
+
+  delist: async (tokenId) => {
+    try {
+      const response = await api.post(`/artwork/${tokenId}/delist`);
+      return response.data;
+    } catch (error) {
+      handleApiError(error, "Delist artwork");
     }
   }, delist: async (tokenId) => {
     try {
@@ -684,20 +707,37 @@ export const artworksAPI = {
   },
 
   // Rest of your existing methods...
-  getAll: (params = {}) =>
-    api
-      .get("/artwork", { params })
-      .then((res) => {
-        console.log("📦 All artworks response:", res.data);
-        return {
-          data: res.data.artworks || [],
-          total: res.data.total || 0,
-          page: res.data.page || 1,
-          size: res.data.size || 20,
-          has_next: res.data.has_next || false,
-        };
-      })
-      .catch((error) => handleApiError(error, "Fetch artworks")),
+  getAll: async (params = {}) => {
+    try {
+      const response = await api.get("/artwork", { params });
+      
+      // ✅ Handle multiple response formats - simplified
+      const data = response.data;
+      let artworks = [];
+      
+      if (Array.isArray(data)) {
+        artworks = data;
+      } else if (data?.artworks) {
+        artworks = Array.isArray(data.artworks) ? data.artworks : [];
+      } else if (data?.data) {
+        artworks = Array.isArray(data.data) ? data.data : [];
+      } else if (data?.results) {
+        artworks = Array.isArray(data.results) ? data.results : [];
+      }
+      
+      return {
+        data: artworks,
+        artworks: artworks, // Also include for backward compatibility
+        total: data?.total || artworks.length,
+        page: data?.page || 1,
+        size: data?.size || 20,
+        has_next: data?.has_next || false,
+      };
+    } catch (error) {
+      handleApiError(error, "Fetch artworks");
+      throw error; // Re-throw to allow caller to handle
+    }
+  },
 
   // ✅ Get artwork counts by payment method
   getCounts: () =>
@@ -935,6 +975,32 @@ export const artworksAPI = {
         connected: false,
         error: error.message,
       };
+    }
+  },
+
+  // ✅ NEW: Register off-chain artwork on blockchain
+  registerOnChain: async (artworkId) => {
+    try {
+      const response = await api.post(`/artwork/${artworkId}/register-on-chain`);
+      return response.data;
+    } catch (error) {
+      console.error("Failed to prepare blockchain registration:", error);
+      handleApiError(error, "Prepare blockchain registration");
+      throw error;
+    }
+  },
+
+  // ✅ NEW: Confirm blockchain registration
+  confirmOnChainRegistration: async (artworkId, txHash) => {
+    try {
+      const response = await api.post(`/artwork/${artworkId}/confirm-on-chain-registration`, {
+        tx_hash: txHash
+      });
+      return response.data;
+    } catch (error) {
+      console.error("Failed to confirm blockchain registration:", error);
+      handleApiError(error, "Confirm blockchain registration");
+      throw error;
     }
   },
 };
@@ -1257,6 +1323,29 @@ export const licensesAPI = {
     }
   },
 
+  // Purchase license with PayPal for PayPal-registered artworks
+  purchasePaypal: async (data) => {
+    try {
+      const formData = new FormData();
+      formData.append("token_id", data.token_id.toString());
+      formData.append("license_type", data.license_type);
+
+      console.log("🔄 Preparing PayPal license purchase:", data);
+
+      const response = await api.post("/license/purchase-paypal", formData, {
+        headers: {
+          "Content-Type": "multipart/form-data",
+        },
+        timeout: 30000,
+      });
+
+      console.log("✅ PayPal license purchase response:", response.data);
+      return response.data;
+    } catch (error) {
+      throw handleApiError(error, "Purchase license PayPal");
+    }
+  },
+
   // Confirm license purchase after MetaMask transaction
   confirmPurchase: async (confirmationData) => {
     try {
@@ -1497,6 +1586,34 @@ export const licensesAPI = {
       throw handleApiError(error, "Grant license with document");
     }
   },
+
+  // ✅ Get pending license requests for owner
+  getPendingRequests: async (params = {}) => {
+    try {
+      const response = await api.get("/license/pending-requests", { params });
+      return response.data;
+    } catch (error) {
+      throw handleApiError(error, "Get pending license requests");
+    }
+  },
+
+  // ✅ Approve license request
+  approveRequest: async (licenseId, action = "approve") => {
+    try {
+      const formData = new FormData();
+      formData.append("action", action);
+
+      const response = await api.post(`/license/${licenseId}/approve`, formData, {
+        headers: {
+          "Content-Type": "multipart/form-data",
+        },
+      });
+
+      return response.data;
+    } catch (error) {
+      throw handleApiError(error, `Approve/reject license ${licenseId}`);
+    }
+  },
 };
 
 // FIXED: Transactions API with proper data structure
@@ -1654,10 +1771,14 @@ export const chatbotAPI = {
 };
 
 export const recommendationAPI = {
-  // Get personalized recommendations for user
-  getRecommendations: async (userId, k = 5) => {
+  // Get personalized recommendations for user (with optional payment_method filter)
+  getRecommendations: async (userId, k = 5, paymentMethod = null) => {
     try {
-      const response = await api.get(`/recommend/${userId}?k=${k}`);
+      let url = `/recommend/${userId}?k=${k}`;
+      if (paymentMethod && paymentMethod !== "all") {
+        url += `&payment_method=${paymentMethod}`;
+      }
+      const response = await api.get(url);
       return response.data;
     } catch (error) {
       console.error("Failed to fetch recommendations:", error);

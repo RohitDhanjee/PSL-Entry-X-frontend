@@ -2,6 +2,8 @@ import React, { useEffect } from 'react';
 import { Outlet } from 'react-router-dom';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
+import PageTransition from '../components/PageTransition';
+import NavigationLoader from '../components/NavigationLoader';
 import { useAuth } from '../context/AuthContext';
 import axios from 'axios';
 
@@ -106,9 +108,12 @@ const MainLayout = () => {
 
   return (
     <div className="flex flex-col min-h-screen">
+      <NavigationLoader />
       <Navbar />
       <main className="flex-grow">
-        <Outlet />
+        <PageTransition>
+          <Outlet />
+        </PageTransition>
       </main>
       <Footer />
     </div>

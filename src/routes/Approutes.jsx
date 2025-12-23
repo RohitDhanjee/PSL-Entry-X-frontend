@@ -32,6 +32,10 @@ import SalePage from '../pages/SalePage'
 import LicensePage from '../pages/LicensePage'
 import ArtworkDetail from '../pages/ArtworkDetail'
 import OAuthCallback from '../pages/OAuthCallback';
+import ArtworkProtection from '../pages/ArtworkProtection';
+import LicensingSystem from '../pages/LicensingSystem';
+import PiracyDetection from '../pages/PiracyDetection';
+import Pricing from '../pages/Pricing';
 // import PayPalOAuthCallback from '../pages/PaypalOAuthCallback';
 
 const AppRoutes = () => {
@@ -48,6 +52,10 @@ const AppRoutes = () => {
                     <Route path="faqs" element={<Faqs />} />
                     <Route path="contact" element={<Contact />} />
                     <Route path="explorer" element={<Explorer />} />
+                    <Route path="artwork-protection" element={<ArtworkProtection />} />
+                    <Route path="licensing-system" element={<LicensingSystem />} />
+                    <Route path="piracy-detection" element={<PiracyDetection />} />
+                    <Route path="pricing" element={<Pricing />} />
                     <Route path="sale/:tokenId" element={<SalePage />} />
                     <Route path="license/:tokenId" element={<LicensePage />} />
                     <Route path="artwork/:tokenId" element={<ArtworkDetail />} />

@@ -28,7 +28,10 @@ const LicensesPage = () => {
 
   // Get user identifier
   const userIdentifier = UserIdentifier.getUserIdentifier(user);
-  const isPayPalUser = UserIdentifier.isPayPalUser(user);
+  // ✅ Use capability checks instead of user type
+  const availablePaymentMethods = UserIdentifier.getAvailablePaymentMethods(user);
+  const hasPayPal = UserIdentifier.hasPaymentMethod(user, "paypal");
+  const hasWallet = UserIdentifier.hasWalletAddress(user);
 
   useEffect(() => {
     if (isAuthenticated && userIdentifier) {
@@ -109,13 +112,15 @@ const LicensesPage = () => {
   const formatLicenseAmount = (license) => {
     // Try multiple possible amount fields
     const amount = license.total_amount_eth || license.actual_amount_eth || license.fee_paid || 0;
+    const usdAmount = CurrencyConverter.ethToUsd(parseFloat(amount));
     
-    if (isPayPalUser) {
-      const usdAmount = CurrencyConverter.ethToUsd(parseFloat(amount));
+    // ✅ Use capability checks instead of user type
+    if (hasPayPal && !hasWallet) {
+      // Show USD if only PayPal (no wallet)
       return CurrencyConverter.formatUsd(usdAmount);
     }
     
-    const usdAmount = CurrencyConverter.ethToUsd(parseFloat(amount));
+    // Show both if wallet available, or default to both
     return `${CurrencyConverter.formatEth(amount)} (${CurrencyConverter.formatUsd(usdAmount)})`;
   };
 
@@ -209,7 +214,7 @@ const LicensesPage = () => {
         <h1 className="text-3xl font-bold text-gray-900 mb-2">My Licenses</h1>
         <p className="text-lg text-gray-600">Manage your artwork licenses</p>
         <p className="text-sm text-gray-500 mt-1">
-          Account Type: {isPayPalUser ? "💳 PayPal User" : "👛 Crypto User"}
+          Available Methods: {availablePaymentMethods.length > 0 ? availablePaymentMethods.map(m => m.charAt(0).toUpperCase() + m.slice(1)).join(', ') : 'None'}
         </p>
         <p className="text-xs text-gray-400 mt-1">
           User ID: {userIdentifier}

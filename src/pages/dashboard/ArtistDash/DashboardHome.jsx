@@ -22,18 +22,25 @@ const DashboardHome = () => {
 
   // Get user identifier
   const userIdentifier = UserIdentifier.getUserIdentifier(user);
-  const isPayPalUser = UserIdentifier.isPayPalUser(user);
+  // ✅ Use capability checks instead of user type
+  const availablePaymentMethods = UserIdentifier.getAvailablePaymentMethods(user);
+  const hasWallet = UserIdentifier.hasWalletAddress(user);
+  const hasPayPal = UserIdentifier.hasPaymentMethod(user, "paypal");
 
   useEffect(() => {
     const fetchDashboardData = async () => {
       try {
         setLoading(true);
+        setError(null);
         
         if (!userIdentifier) {
           throw new Error('User identifier not available');
         }
 
-        console.log(`📊 Fetching dashboard data for: ${userIdentifier}`);
+        console.log(`📊 Fetching dashboard data for: ${userIdentifier}`, {
+          availableMethods: availablePaymentMethods,
+          user: user
+        });
 
         // Fetch all data in parallel
         const [artworksResponse, licensesResponse, transactionsResponse] = await Promise.allSettled([
@@ -46,22 +53,44 @@ const DashboardHome = () => {
         let totalArtworks = 0;
         if (artworksResponse.status === 'fulfilled') {
           totalArtworks = artworksResponse.value.total || 0;
+          console.log(`✅ Artworks: ${totalArtworks} total`);
+        } else {
+          console.error('❌ Artworks fetch failed:', artworksResponse.reason);
         }
 
         // Process licenses data
         let activeLicenses = 0;
         let totalLicenses = 0;
         if (licensesResponse.status === 'fulfilled') {
-          totalLicenses = licensesResponse.value.total || 0;
-          activeLicenses = licensesResponse.value.data.filter(license => 
-            license.is_active && new Date(license.end_date) > new Date()
-          ).length;
+          const licensesData = licensesResponse.value.data || licensesResponse.value.licenses || [];
+          totalLicenses = licensesResponse.value.total || licensesData.length || 0;
+          
+          // ✅ Better active license detection - check both is_active flag and end_date
+          activeLicenses = licensesData.filter(license => {
+            const isActive = license.is_active !== false; // Default to true if not set
+            const endDate = license.end_date ? new Date(license.end_date) : null;
+            const isNotExpired = !endDate || endDate > new Date();
+            return isActive && isNotExpired;
+          }).length;
+          
+          console.log(`✅ Licenses: ${totalLicenses} total, ${activeLicenses} active`, {
+            licenses: licensesData.length,
+            sample: licensesData[0] ? {
+              license_id: licensesData[0].license_id,
+              is_active: licensesData[0].is_active,
+              end_date: licensesData[0].end_date,
+              status: licensesData[0].status
+            } : null
+          });
+        } else {
+          console.error('❌ Licenses fetch failed:', licensesResponse.reason);
         }
 
         // Process transactions data
         let totalEarnings = 0;
         if (transactionsResponse.status === 'fulfilled') {
-          const royaltyTransactions = transactionsResponse.value.data.filter(tx => 
+          const transactionsData = transactionsResponse.value.data || [];
+          const royaltyTransactions = transactionsData.filter(tx => 
             tx.transaction_type === 'ROYALTY_PAYMENT' && tx.status === 'CONFIRMED'
           );
           
@@ -70,17 +99,24 @@ const DashboardHome = () => {
             const value = parseFloat(tx.value) || 0;
             return sum + value;
           }, 0);
+          
+          console.log(`✅ Transactions: ${transactionsData.length} total, ${royaltyTransactions.length} royalty payments, ${totalEarnings} ETH earned`);
+        } else {
+          console.error('❌ Transactions fetch failed:', transactionsResponse.reason);
         }
 
-        // Format earnings based on user type
+        // ✅ Format earnings based on capabilities, not user type
         let formattedEarnings;
-        if (isPayPalUser) {
-          // Show USD for PayPal users
-          const usdEarnings = CurrencyConverter.ethToUsd(totalEarnings);
+        const usdEarnings = CurrencyConverter.ethToUsd(totalEarnings);
+        
+        if (hasWallet) {
+          // Show both if wallet available
+          formattedEarnings = `${CurrencyConverter.formatEth(totalEarnings)} (${CurrencyConverter.formatUsd(usdEarnings)})`;
+        } else if (hasPayPal) {
+          // Show USD if only PayPal
           formattedEarnings = CurrencyConverter.formatUsd(usdEarnings);
         } else {
-          // Show both for crypto users
-          const usdEarnings = CurrencyConverter.ethToUsd(totalEarnings);
+          // Default: show both
           formattedEarnings = `${CurrencyConverter.formatEth(totalEarnings)} (${CurrencyConverter.formatUsd(usdEarnings)})`;
         }
 
@@ -121,7 +157,7 @@ const DashboardHome = () => {
     }
   }, [userIdentifier]);
 
-  const refreshData = () => {
+  const refreshData = async () => {
     setStats(stats.map(stat => ({ ...stat, loading: true })));
     setBoxStats({
       artworks: { ...boxStats.artworks, loading: true },
@@ -132,8 +168,89 @@ const DashboardHome = () => {
     setLoading(true);
     setError(null);
     
-    // Trigger re-fetch by changing a dependency
-    window.location.reload();
+    // Re-fetch data instead of reloading page
+    if (userIdentifier) {
+      try {
+        console.log('🔄 Refreshing dashboard data...');
+        
+        // Fetch all data in parallel
+        const [artworksResponse, licensesResponse, transactionsResponse] = await Promise.allSettled([
+          artworksAPI.getByCreator(userIdentifier, { page: 1, size: 1 }),
+          licensesAPI.getByUser(userIdentifier, { as_licensee: false }),
+          transactionsAPI.getByUser(userIdentifier)
+        ]);
+
+        // Process artworks data
+        let totalArtworks = 0;
+        if (artworksResponse.status === 'fulfilled') {
+          totalArtworks = artworksResponse.value.total || 0;
+        }
+
+        // Process licenses data
+        let activeLicenses = 0;
+        let totalLicenses = 0;
+        if (licensesResponse.status === 'fulfilled') {
+          const licensesData = licensesResponse.value.data || licensesResponse.value.licenses || [];
+          totalLicenses = licensesResponse.value.total || licensesData.length || 0;
+          activeLicenses = licensesData.filter(license => {
+            const isActive = license.is_active !== false;
+            const endDate = license.end_date ? new Date(license.end_date) : null;
+            const isNotExpired = !endDate || endDate > new Date();
+            return isActive && isNotExpired;
+          }).length;
+        }
+
+        // Process transactions data
+        let totalEarnings = 0;
+        if (transactionsResponse.status === 'fulfilled') {
+          const transactionsData = transactionsResponse.value.data || [];
+          const royaltyTransactions = transactionsData.filter(tx => 
+            tx.transaction_type === 'ROYALTY_PAYMENT' && tx.status === 'CONFIRMED'
+          );
+          totalEarnings = royaltyTransactions.reduce((sum, tx) => {
+            const value = parseFloat(tx.value) || 0;
+            return sum + value;
+          }, 0);
+        }
+
+        // ✅ Format earnings based on capabilities, not user type
+        let formattedEarnings;
+        const usdEarnings = CurrencyConverter.ethToUsd(totalEarnings);
+        
+        if (hasWallet) {
+          // Show both if wallet available
+          formattedEarnings = `${CurrencyConverter.formatEth(totalEarnings)} (${CurrencyConverter.formatUsd(usdEarnings)})`;
+        } else if (hasPayPal) {
+          // Show USD if only PayPal
+          formattedEarnings = CurrencyConverter.formatUsd(usdEarnings);
+        } else {
+          // Default: show both
+          formattedEarnings = `${CurrencyConverter.formatEth(totalEarnings)} (${CurrencyConverter.formatUsd(usdEarnings)})`;
+        }
+
+        // Update stats
+        setStats([
+          { label: 'Total Artworks Uploaded', value: totalArtworks, loading: false },
+          { label: 'Total Earning', value: formattedEarnings, loading: false },
+          { label: 'Active Licenses', value: activeLicenses, loading: false },
+        ]);
+
+        // Update box stats
+        setBoxStats({
+          artworks: { value: totalArtworks, loading: false },
+          licenses: { value: totalLicenses, loading: false },
+          activeLicenses: { value: activeLicenses, loading: false },
+          piracy: { value: 0, loading: false }
+        });
+
+        setLoading(false);
+        console.log('✅ Dashboard data refreshed successfully');
+      } catch (err) {
+        console.error('Error refreshing dashboard data:', err);
+        setError(err.message);
+        setLoading(false);
+      }
+    }
   };
 
   if (loading) {
@@ -155,17 +272,17 @@ const DashboardHome = () => {
             <p className="text-purple-700 mt-2">Welcome back! Here's your creative portfolio summary.</p>
             {/* User Type Indicator */}
             <p className="text-sm text-purple-600 mt-1">
-              Account Type: {isPayPalUser ? '💳 PayPal User' : '👛 Crypto User'}
+              Available Methods: {availablePaymentMethods.length > 0 ? availablePaymentMethods.map(m => m.charAt(0).toUpperCase() + m.slice(1)).join(', ') : 'None'}
             </p>
           </div>
           <button 
             onClick={refreshData}
             className="mt-4 md:mt-0 flex items-center px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg transition-all duration-200 shadow-md hover:shadow-lg"
           >
-            <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 mr-2 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
             </svg>
-            Refresh Data
+            <span className="text-white">Refresh Data</span>
           </button>
         </div>
 

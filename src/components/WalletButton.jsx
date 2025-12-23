@@ -33,6 +33,7 @@ const WalletButton = () => {
     user,
   } = useAuth();
 
+  // ✅ Admin-controlled: Hide wallet button if crypto is disabled or settings are loading
   if (settingsLoading) return null;
   if (!enableCrypto) return null;
 
@@ -66,9 +67,18 @@ const WalletButton = () => {
   const handleConnectWallet = async () => {
     console.log("🔄 WalletButton: Connect wallet clicked");
 
+    // If user is not authenticated, just connect to MetaMask
     if (!isAuthenticated) {
-      console.log("❌ User not authenticated");
-      toast.error("Please log in first to connect your wallet");
+      console.log("ℹ️ User not authenticated - connecting to MetaMask only");
+      try {
+        const success = await web3ConnectWallet();
+        if (success) {
+          toast.success("Wallet connected! Please log in to link it to your account.");
+        }
+      } catch (error) {
+        console.error("❌ Error connecting wallet:", error);
+        toast.error("Failed to connect wallet: " + error.message);
+      }
       return;
     }
 
@@ -133,7 +143,7 @@ const WalletButton = () => {
     disconnectWallet();
   };
 
-  // Don't show if user is not authenticated
+  // Don't show wallet button if user is not authenticated
   if (!isAuthenticated) {
     return null;
   }

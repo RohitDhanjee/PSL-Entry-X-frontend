@@ -64,14 +64,182 @@ export class UserIdentifier {
     return null;
   }
   
+  /**
+   * Check if user has a wallet address (capability check)
+   * @param {Object} user - User object
+   * @returns {boolean} - True if user has wallet_address
+   */
+  static hasWalletAddress(user) {
+    if (!user) return false;
+    return !!user.wallet_address;
+  }
+  
+  /**
+   * Check if user has a specific payment method onboarded (generic capability check)
+   * @param {Object} user - User object
+   * @param {string} methodName - Payment method name ("paypal", "stripe", "credit_card", etc.)
+   * @returns {boolean} - True if user has that payment method onboarded
+   */
+  static hasPaymentMethod(user, methodName) {
+    if (!user || !methodName) return false;
+    
+    switch (methodName.toLowerCase()) {
+      case "paypal":
+        return !!(user.paypal_merchant_id && user.paypal_onboarded);
+      case "stripe":
+        return !!(user.stripe_account_id && user.stripe_onboarded);
+      case "credit_card":
+        return !!(user.credit_card_onboarded);
+      default:
+        return false;
+    }
+  }
+  
+  /**
+   * Get all available payment methods for a user
+   * @param {Object} user - User object
+   * @returns {string[]} - Array of available payment method names
+   */
+  static getAvailablePaymentMethods(user) {
+    if (!user) return [];
+    
+    const methods = [];
+    
+    // Crypto (wallet) - always available if wallet_address exists
+    if (this.hasWalletAddress(user)) {
+      methods.push("crypto");
+    }
+    
+    // PayPal
+    if (this.hasPaymentMethod(user, "paypal")) {
+      methods.push("paypal");
+    }
+    
+    // Stripe (future)
+    if (this.hasPaymentMethod(user, "stripe")) {
+      methods.push("stripe");
+    }
+    
+    // Credit Card (future)
+    if (this.hasPaymentMethod(user, "credit_card")) {
+      methods.push("credit_card");
+    }
+    
+    return methods;
+  }
+  
+  /**
+   * Get available off-chain payment methods (excludes crypto)
+   * @param {Object} user - User object
+   * @returns {string[]} - Array of available off-chain payment methods
+   */
+  static getAvailableOffChainPaymentMethods(user) {
+    const allMethods = this.getAvailablePaymentMethods(user);
+    return allMethods.filter(method => method !== "crypto");
+  }
+  
+  // DEPRECATED: Use hasWalletAddress instead
+  static isCryptoUser(user) {
+    if (!user) return false;
+    return !!user.wallet_address;
+  }
+  
+  // DEPRECATED: Use hasPaymentMethod(user, "paypal") instead
   static isPayPalUser(user) {
     if (!user) return false;
     // PayPal user: has user_id or id, but no wallet_address
     return (!!user.user_id || !!user.id) && !user.wallet_address;
   }
+}
+
+// Artwork status utilities
+export class ArtworkStatus {
+  /**
+   * Check if artwork is registered on blockchain
+   * @param {Object} artwork - Artwork object
+   * @returns {boolean} - True if artwork is on-chain
+   */
+  static isOnChainArtwork(artwork) {
+    if (!artwork) return false;
+    
+    // NEW: Check registration_method field (preferred method)
+    const registrationMethod = artwork.registration_method;
+    if (registrationMethod === "on-chain") {
+      return true;
+    }
+    if (registrationMethod === "off-chain") {
+      return false;
+    }
+    
+    // NEW: Check is_on_chain field (preferred method)
+    if (artwork.is_on_chain !== undefined && artwork.is_on_chain !== null) {
+      return artwork.is_on_chain === true;
+    }
+    
+    // Backward compatibility: Check old fields
+    const paymentMethod = artwork.payment_method;
+    const isVirtualToken = artwork.is_virtual_token;
+    
+    // If has payment_method or is_virtual_token, use those
+    if (paymentMethod === "paypal" || isVirtualToken === true) {
+      return false; // Off-chain
+    }
+    
+    // If has creator_address, assume on-chain (legacy artworks)
+    if (artwork.creator_address) {
+      return true;
+    }
+    
+    // Default: assume off-chain if no clear indication
+    return false;
+  }
   
-  static isCryptoUser(user) {
-    if (!user) return false;
-    return !!user.wallet_address;
+  /**
+   * Check if artwork is registered off-chain
+   * @param {Object} artwork - Artwork object
+   * @returns {boolean} - True if artwork is off-chain
+   */
+  static isOffChainArtwork(artwork) {
+    return !this.isOnChainArtwork(artwork);
+  }
+  
+  /**
+   * Get registration method of artwork
+   * @param {Object} artwork - Artwork object
+   * @returns {string} - "on-chain" or "off-chain"
+   */
+  static getRegistrationMethod(artwork) {
+    if (!artwork) return "on-chain";
+    
+    // NEW: Check registration_method field (preferred method)
+    if (artwork.registration_method) {
+      return artwork.registration_method;
+    }
+    
+    // Derive from is_on_chain
+    if (artwork.is_on_chain !== undefined) {
+      return artwork.is_on_chain ? "on-chain" : "off-chain";
+    }
+    
+    // Backward compatibility: Check old fields
+    const paymentMethod = artwork.payment_method;
+    const isVirtualToken = artwork.is_virtual_token;
+    
+    if (paymentMethod === "paypal" || isVirtualToken === true) {
+      return "off-chain";
+    }
+    
+    // Default: assume on-chain
+    return "on-chain";
+  }
+  
+  /**
+   * Get display label for artwork registration status
+   * @param {Object} artwork - Artwork object
+   * @returns {string} - Display label
+   */
+  static getRegistrationLabel(artwork) {
+    const method = this.getRegistrationMethod(artwork);
+    return method === "on-chain" ? "Registered on-chain" : "Registered off-chain";
   }
 }

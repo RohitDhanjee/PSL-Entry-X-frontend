@@ -1,15 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { useAuth } from '../../../context/AuthContext';
+import { useWeb3 } from '../../../context/Web3Context';
 import { artworksAPI } from '../../../services/api';
-import { Palette, ArrowRight, X } from 'lucide-react';
-import { UserIdentifier, CurrencyConverter } from '../../../utils/currencyUtils';
+import { Palette, ArrowRight, X, Wallet, Loader, Database } from 'lucide-react';
+import { UserIdentifier, CurrencyConverter, ArtworkStatus } from '../../../utils/currencyUtils';
 import LoadingSpinner from '../../../components/common/LoadingSpinner';
 import toast from 'react-hot-toast';
-import IPFSImage from '../../../components/common/IPFSImage';
 import { Link } from 'react-router-dom';
 
 const MyArtworks = () => {
   const { isAuthenticated, user } = useAuth();
+  const { account, isCorrectNetwork, sendTransaction, connectWallet, switchToSepolia } = useWeb3();
   const [artworks, setArtworks] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -17,80 +18,179 @@ const MyArtworks = () => {
   const [selectedArtwork, setSelectedArtwork] = useState(null);
   const [resalePrice, setResalePrice] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [registeringArtworkId, setRegisteringArtworkId] = useState(null);
+  const [registrationStep, setRegistrationStep] = useState(null); // 'preparing' | 'confirming'
+  
+  // ✅ Use ref to track last fetched user ID and prevent unnecessary re-fetches
+  const lastFetchedUserId = useRef(null);
+  const isInitialMount = useRef(true);
 
-  // Fetch user artworks
-  useEffect(() => {
-    if (!isAuthenticated) return;
-
-    // ✅ Get user identifier with fallback to JWT token (inside useEffect to access latest user state)
-    const getUserIdentifierWithFallback = () => {
-      // Try UserIdentifier first
-      const identifier = UserIdentifier.getUserIdentifier(user);
-      if (identifier) {
-        return identifier;
-      }
-      
-      // ✅ Fallback: Extract from JWT token
-      const token = localStorage.getItem('token') || sessionStorage.getItem('token');
-      if (token) {
-        try {
-          const payload = JSON.parse(atob(token.split('.')[1]));
-          const userIdFromToken = payload.userId || payload.user_id || payload.sub || payload.id;
-          if (userIdFromToken) {
-            console.log('✅ Using user ID from JWT token:', userIdFromToken);
-            return String(userIdFromToken);
-          }
-        } catch (error) {
-          console.error('Error decoding token:', error);
-        }
-      }
-      
-      return null;
-    };
-
-    const fetchArtworks = async () => {
-      setIsLoading(true);
-      setError(null);
-
+  // ✅ Get user identifier with fallback to JWT token
+  const getUserIdentifierWithFallback = () => {
+    // Try UserIdentifier first
+    const identifier = UserIdentifier.getUserIdentifier(user);
+    if (identifier) {
+      return identifier;
+    }
+    
+    // ✅ Fallback: Extract from JWT token
+    const token = localStorage.getItem('token') || sessionStorage.getItem('token');
+    if (token) {
       try {
-        // ✅ Get user identifier inside the async function
-        let userIdentifier = getUserIdentifierWithFallback();
-        
-        console.log('🔄 Fetching artworks for user:', userIdentifier);
-        console.log('👤 User object:', user);
-        
-        // ✅ Wait a bit if user object is not loaded yet
-        if (!userIdentifier && user === null) {
-          console.log('⏳ Waiting for user data to load...');
-          await new Promise(resolve => setTimeout(resolve, 1000));
-          userIdentifier = getUserIdentifierWithFallback();
+        const payload = JSON.parse(atob(token.split('.')[1]));
+        const userIdFromToken = payload.userId || payload.user_id || payload.sub || payload.id;
+        if (userIdFromToken) {
+          console.log('✅ Using user ID from JWT token:', userIdFromToken);
+          return String(userIdFromToken);
         }
-        
-        if (!userIdentifier) {
-          throw new Error('User identifier not found. Please refresh the page.');
-        }
-        
-        // Use the artworksAPI with user identifier
-        const response = await artworksAPI.getByOwner(userIdentifier, { page: 1, size: 100 });
-        
-        // Handle different response structures
-        const artworksData = response.data || response.artworks || [];
-        setArtworks(artworksData);
-        
-        console.log('✅ Fetched artworks:', artworksData.length);
-        
       } catch (error) {
-        console.error('❌ Error fetching artworks:', error);
-        setError(`Failed to load artworks: ${error.message}`);
-        toast.error('Failed to load artworks');
-        setArtworks([]);
-      } finally {
+        console.error('Error decoding token:', error);
+      }
+    }
+    
+    return null;
+  };
+
+  // ✅ Fetch artworks function (moved outside useEffect so it can be called from other functions)
+  const fetchArtworks = async (forceRefresh = false) => {
+    // ✅ Get user identifier first
+    let userIdentifier = getUserIdentifierWithFallback();
+    
+    // ✅ Wait a bit if user object is not loaded yet (only on initial mount)
+    if (!userIdentifier && user === null && isInitialMount.current) {
+      console.log('⏳ Waiting for user data to load...');
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      userIdentifier = getUserIdentifierWithFallback();
+    }
+    
+    // ✅ Skip if same user ID and not forcing refresh
+    if (!forceRefresh && userIdentifier && userIdentifier === lastFetchedUserId.current && artworks.length > 0) {
+      console.log('⏭️ Skipping fetch - same user ID and artworks already loaded');
+      return;
+    }
+    
+    if (!userIdentifier) {
+      console.warn('⚠️ No user identifier available');
+      if (isInitialMount.current) {
+        setError('User identifier not found. Please refresh the page.');
         setIsLoading(false);
       }
-    };
+      return;
+    }
+    
+    // ✅ Update last fetched user ID
+    lastFetchedUserId.current = userIdentifier;
+    
+    setIsLoading(true);
+    setError(null);
 
-    fetchArtworks();
-  }, [isAuthenticated, user]);
+    try {
+      console.log('🔄 Fetching artworks for user:', userIdentifier);
+      
+      // Use the artworksAPI with user identifier
+      const response = await artworksAPI.getByOwner(userIdentifier, { page: 1, size: 100 });
+      
+      // Handle different response structures
+      let artworksData = response.data || response.artworks || [];
+      
+      // ✅ Filter out any artworks that might have been deleted (validate token_id exists)
+      if (Array.isArray(artworksData)) {
+        // Filter out artworks with null/undefined token_id or invalid data
+        artworksData = artworksData.filter(artwork => {
+          const hasValidTokenId = artwork && artwork.token_id !== null && artwork.token_id !== undefined;
+          if (!hasValidTokenId) {
+            console.warn('⚠️ Filtered out artwork with invalid token_id:', artwork);
+          }
+          return hasValidTokenId;
+        });
+        
+        // ✅ Deduplicate artworks by _id, id, or token_id
+        const seenIds = new Set();
+        const uniqueArtworks = artworksData.filter(artwork => {
+          // Try multiple ID fields for deduplication
+          const artworkId = artwork._id || artwork.id || artwork.token_id?.toString();
+          
+          if (!artworkId) {
+            console.warn('⚠️ Artwork missing ID fields:', artwork);
+            return false;
+          }
+          
+          if (seenIds.has(artworkId)) {
+            console.warn('⚠️ Duplicate artwork detected and removed:', artworkId, artwork);
+            return false;
+          }
+          
+          seenIds.add(artworkId);
+          return true;
+        });
+        
+        if (artworksData.length !== uniqueArtworks.length) {
+          console.log(`✅ Deduplicated artworks: ${artworksData.length} -> ${uniqueArtworks.length}`);
+        }
+        
+        setArtworks(uniqueArtworks);
+        console.log('✅ Fetched and validated artworks:', uniqueArtworks.length);
+      } else {
+        console.warn('⚠️ Invalid artworks data received:', artworksData);
+        // Don't clear existing artworks if we get invalid data
+        if (artworks.length === 0) {
+          setArtworks([]);
+        }
+      }
+      
+    } catch (error) {
+      console.error('❌ Error fetching artworks:', error);
+      setError(`Failed to load artworks: ${error.message}`);
+      
+      // ✅ Don't clear artworks on error if we already have some
+      if (artworks.length === 0) {
+        setArtworks([]);
+        toast.error('Failed to load artworks');
+      } else {
+        // If we have artworks, just show a warning but keep them
+        console.warn('⚠️ Failed to refresh artworks, keeping existing data');
+      }
+    } finally {
+      setIsLoading(false);
+      isInitialMount.current = false;
+    }
+  };
+
+  // Fetch user artworks on mount and when user ID actually changes (not just user object reference)
+  useEffect(() => {
+    if (!isAuthenticated) {
+      // Clear artworks if user logs out
+      if (artworks.length > 0) {
+        setArtworks([]);
+        lastFetchedUserId.current = null;
+      }
+      return;
+    }
+    
+    // Get stable user identifier
+    const userIdentifier = getUserIdentifierWithFallback();
+    
+    // Only fetch if user ID has actually changed
+    if (userIdentifier && userIdentifier !== lastFetchedUserId.current) {
+      console.log('🔄 User ID changed, fetching artworks - Old:', lastFetchedUserId.current, 'New:', userIdentifier);
+      fetchArtworks(true); // Force refresh for new user
+    } else if (userIdentifier && artworks.length === 0 && !isLoading) {
+      // Initial fetch if no artworks loaded yet
+      console.log('🔄 Initial fetch for user:', userIdentifier);
+      fetchArtworks(true);
+    } else if (!userIdentifier && isInitialMount.current) {
+      // Wait a bit if user data is still loading (only on initial mount)
+      const timeoutId = setTimeout(() => {
+        const retryIdentifier = getUserIdentifierWithFallback();
+        if (retryIdentifier && retryIdentifier !== lastFetchedUserId.current) {
+          console.log('🔄 Retry fetch after user data loaded - User ID:', retryIdentifier);
+          fetchArtworks(true);
+        }
+      }, 1000);
+      
+      return () => clearTimeout(timeoutId);
+    }
+  }, [isAuthenticated, user?.id, user?._id, user?.user_id]); // ✅ Only depend on stable user ID fields, not entire user object
 
   // Helper function to format dates safely
   const formatDate = (dateString) => {
@@ -125,7 +225,8 @@ const MyArtworks = () => {
   const formatPrice = (artwork) => {
     if (!artwork.price) return 'Not set';
     
-    if (artwork.payment_method === 'paypal') {
+    // For off-chain artworks, show USD; for on-chain, show ETH
+    if (ArtworkStatus.isOffChainArtwork(artwork)) {
       const usdAmount = CurrencyConverter.ethToUsd(artwork.price);
       return CurrencyConverter.formatUsd(usdAmount);
     }
@@ -135,7 +236,9 @@ const MyArtworks = () => {
   // Open List for Sale Modal
   const openResaleModal = (artwork) => {
     setSelectedArtwork(artwork);
-    setResalePrice(artwork.price || ''); 
+    // Format price to 4 decimal places to match input step="0.0001"
+    const formattedPrice = artwork.price ? parseFloat(artwork.price).toFixed(4) : '';
+    setResalePrice(formattedPrice); 
     setResaleModalOpen(true);
   };
 
@@ -145,39 +248,17 @@ const MyArtworks = () => {
     }
 
     try {
-        // Safe token retrieval
-        let token = localStorage.getItem('token') || localStorage.getItem('access_token');
-        if (token && token.startsWith('"') && token.endsWith('"')) token = token.slice(1, -1);
-
-        if (!token) {
-            toast.error("Authentication error: Please log out and log in again.");
-            return;
-        }
-
-        const response = await fetch(`${import.meta.env.VITE_API_URL || 'http://34.237.75.215/api/v1'}/artwork/${artwork.token_id}/delist`, {
-            method: 'POST',
-            headers: {
-                'Authorization': `Bearer ${token}`,
-                'Content-Type': 'application/json'
-            }
-        });
-
-        if (!response.ok) {
-            if (response.status === 401 || response.status === 403) {
-                toast.error("Session expired. Please log in again.");
-                return;
-            }
-            const errorData = await response.json();
-            throw new Error(errorData.detail || "Failed to de-list artwork");
-        }
+        // ✅ Use centralized API service (already imported at top)
+        console.log('🔗 Delisting artwork:', artwork.token_id);
+        await artworksAPI.delist(artwork.token_id);
 
         toast.success("Artwork removed from sale!");
-        // Re-fetch logic (Assuming you are calling the function inside useEffect directly)
-        // You might need to move your fetchArtworks definition outside useEffect to call it here
-        window.location.reload(); // Simple reload if fetchArtworks isn't accessible
+        // Re-fetch artworks after successful delist
+        await fetchArtworks(true);
     } catch (error) {
         console.error("Delist error:", error);
-        toast.error(error.message || "Failed to remove artwork from sale");
+        const errorMessage = error.response?.data?.detail || error.message || "Failed to remove artwork from sale";
+        toast.error(errorMessage);
     }
   };
 
@@ -190,30 +271,132 @@ const MyArtworks = () => {
 
     setIsSubmitting(true);
     try {
-      let token = localStorage.getItem('token') || localStorage.getItem('access_token');
-      if (token && token.startsWith('"') && token.endsWith('"')) token = token.slice(1, -1);
-
-      const response = await fetch(`${import.meta.env.VITE_API_URL || 'http://34.237.75.215/api/v1'}/artwork/${selectedArtwork.token_id}/list-for-sale`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify({ price: parseFloat(resalePrice) })
-      });
-
-      if (!response.ok) throw new Error("Failed to list artwork");
-
-      toast.success("Artwork listed for sale successfully!");
-      setResaleModalOpen(false);
-      window.location.reload(); 
+      // ✅ Use centralized API service (already imported at top)
+      console.log('🔗 Listing artwork for sale:', selectedArtwork.token_id, 'Price:', resalePrice);
+      
+      const response = await artworksAPI.listForSale(selectedArtwork.token_id, parseFloat(resalePrice));
+      
+      if (response && response.success) {
+        toast.success("Artwork listed for sale successfully!");
+        setResaleModalOpen(false);
+        setResalePrice('');
+        setSelectedArtwork(null);
+        // Re-fetch artworks after successful listing
+        await fetchArtworks(true);
+      } else {
+        throw new Error(response?.message || "Failed to list artwork");
+      }
     } catch (error) {
       console.error("Resale error:", error);
-      toast.error("Failed to list artwork for sale");
+      const errorMessage = error.response?.data?.detail || error.message || "Failed to list artwork for sale";
+      toast.error(errorMessage);
     } finally {
       setIsSubmitting(false);
     }
   };
+
+  // ✅ NEW: Handle blockchain registration for off-chain artworks
+  // Follows the same pattern as UploadArtworks.jsx blockchain registration flow
+  const handleRegisterOnChain = async (artwork) => {
+    if (!artwork) {
+      toast.error("Invalid artwork");
+      return;
+    }
+    
+    // ✅ Get artwork ID with fallback (try id, _id, or use token_id as last resort)
+    const artworkId = artwork.id || artwork._id || artwork.token_id;
+    if (!artworkId) {
+      toast.error("Artwork ID not found");
+      console.error("Artwork object:", artwork);
+      return;
+    }
+    
+    console.log(`🔄 Registering artwork on blockchain - ID: ${artworkId}, token_id: ${artwork.token_id}`);
+
+    // Check if artwork is already on-chain
+    if (ArtworkStatus.isOnChainArtwork(artwork)) {
+      toast.error("This artwork is already registered on blockchain");
+      return;
+    }
+
+    // Check if user has wallet connected
+    if (!account) {
+      toast.error("Please connect your wallet first");
+      const connected = await connectWallet();
+      if (!connected) return;
+    }
+
+    // Check network
+    if (!isCorrectNetwork) {
+      toast.error("Please switch to Sepolia testnet");
+      const switched = await switchToSepolia();
+      if (!switched) return;
+    }
+
+    setRegisteringArtworkId(artworkId);
+    setRegistrationStep('preparing');
+
+    try {
+      // Step 1: Prepare blockchain registration (uses existing metadata_uri)
+      const preparingToast = toast.loading("Preparing blockchain registration...");
+      const preparation = await artworksAPI.registerOnChain(artworkId);
+      toast.dismiss(preparingToast);
+      
+      if (!preparation.transaction_data) {
+        throw new Error("Backend did not return transaction data");
+      }
+
+      setRegistrationStep('confirming');
+
+      // Step 2: Send blockchain transaction via MetaMask (same as UploadArtworks.jsx)
+      const txToast = toast.loading("Sending transaction...");
+      const txResponse = await sendTransaction({
+        ...preparation.transaction_data,
+        from: account,
+        gas: 500000,
+      });
+      toast.dismiss(txToast);
+
+      // Step 3: Confirm on-chain registration (converts off-chain to on-chain)
+      const finalizingToast = toast.loading("Finalizing registration...");
+      try {
+        // ✅ Use the correct endpoint for converting off-chain artwork to on-chain
+        const confirmation = await artworksAPI.confirmOnChainRegistration(
+          artworkId,
+          txResponse.hash
+        );
+
+        if (!confirmation || !confirmation.success) {
+          console.warn("Registration confirmation had issues:", confirmation);
+        }
+
+        toast.dismiss(finalizingToast);
+        toast.success("Artwork successfully registered on blockchain!");
+        
+        // ✅ Wait a moment for database to update, then refresh artworks list
+        await new Promise(resolve => setTimeout(resolve, 500));
+        await fetchArtworks(true);
+
+      } catch (confirmError) {
+        console.warn(
+          "Registration confirmation failed, but transaction was successful:",
+          confirmError
+        );
+        toast.dismiss(finalizingToast);
+        toast.error("Transaction successful but confirmation failed. Please refresh the page.");
+      }
+
+    } catch (error) {
+      console.error("Blockchain registration error:", error);
+      toast.dismiss();
+      const errorMessage = error.response?.data?.detail || error.message || "Failed to register artwork on blockchain";
+      toast.error(errorMessage);
+    } finally {
+      setRegisteringArtworkId(null);
+      setRegistrationStep(null);
+    }
+  };
+
 
   // Redirect if not authenticated
   if (!isAuthenticated) {
@@ -230,7 +413,13 @@ const MyArtworks = () => {
       </div>
     );
   }
-  console.log('Artwork payment method:', artworks.payment_method);
+  // Debug: Log artwork registration status
+  if (artworks.length > 0) {
+    console.log('Artworks loaded:', artworks.length);
+    const onChainCount = artworks.filter(a => ArtworkStatus.isOnChainArtwork(a)).length;
+    const offChainCount = artworks.filter(a => ArtworkStatus.isOffChainArtwork(a)).length;
+    console.log(`Registration status: ${onChainCount} on-chain, ${offChainCount} off-chain`);
+  }
 
   return (
     <>
@@ -241,7 +430,7 @@ const MyArtworks = () => {
         </p>
         {/* Debug info - remove in production */}
         <p className="mt-2 text-xs text-gray-400">
-          User: {UserIdentifier.getUserIdentifier(user) || 'Loading...'} ({UserIdentifier.isPayPalUser(user) ? 'PayPal' : 'Crypto'})
+          User: {UserIdentifier.getUserIdentifier(user) || 'Loading...'} (Methods: {UserIdentifier.getAvailablePaymentMethods(user).join(', ') || 'None'})
         </p>
       </div>
 
@@ -274,23 +463,47 @@ const MyArtworks = () => {
           {artworks.map((artwork) => {
             const formattedDate = formatDate(artwork.created_at);
             
-            // Get the correct IPFS URI - check different possible fields
-            const ipfsUri = artwork.metadata_uri || artwork.image_ipfs_uri || artwork.ipfs_hash;
+            // Get image URL from database (GridFS) instead of IPFS
+            // Use the same base URL pattern as API calls (baseURL already includes /api/v1/)
+            const baseUrl = import.meta.env.VITE_BASE_URL_BACKEND || '';
+            // Remove trailing slash if present
+            const cleanBaseUrl = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
+            // Construct URL: baseURL already includes /api/v1/, so just use /artwork/ path
+            const imageUrl = artwork.token_id 
+              ? `${cleanBaseUrl}/artwork/${artwork.token_id}/image`
+              : null;
 
             return (
               <div
-                key={artwork.id || artwork.token_id}
+                key={artwork._id || artwork.id || `artwork-${artwork.token_id}`}
                 className="relative bg-white rounded-lg shadow-md overflow-hidden border border-gray-200 hover:shadow-lg transition-shadow"
               >
-                <div className="bg-gray-100 h-48 flex items-center justify-center">
-                  {ipfsUri ? (
-                    <IPFSImage
-                      ipfsUri={ipfsUri}
-                      tokenId={artwork.token_id}
-                      alt={artwork.title || `Artwork ${artwork.token_id || artwork.id}`}
-                      className="w-full h-full object-cover"
-                      showFallbackInfo={true}
-                    />
+                <div className="bg-gray-100 h-48 flex items-center justify-center relative">
+                  {imageUrl ? (
+                    <>
+                      {/* DB Badge - indicates image is fetched from database */}
+                      <div className="absolute top-2 right-2 z-20">
+                        <div className="bg-blue-500 text-white text-xs px-2 py-1 rounded-full flex items-center shadow-md">
+                          <Database className="w-3 h-3 mr-1" />
+                          DB
+                        </div>
+                      </div>
+                      <img
+                        src={imageUrl}
+                        alt={artwork.title || `Artwork ${artwork.token_id || artwork.id}`}
+                        className="w-full h-full object-cover"
+                        onError={(e) => {
+                          // Hide image and show placeholder on error
+                          e.target.style.display = 'none';
+                          const placeholder = e.target.parentElement.querySelector('.image-placeholder');
+                          if (placeholder) placeholder.style.display = 'flex';
+                        }}
+                      />
+                      <div className="image-placeholder text-center absolute inset-0 flex flex-col items-center justify-center" style={{ display: 'none' }}>
+                        <Palette className="w-12 h-12 text-gray-400 mx-auto mb-2" />
+                        <p className="text-sm text-gray-500">Image unavailable</p>
+                      </div>
+                    </>
                   ) : (
                     <div className="text-center">
                       <Palette className="w-12 h-12 text-gray-400 mx-auto mb-2" />
@@ -315,13 +528,13 @@ const MyArtworks = () => {
                         {artwork.is_licensed ? "Licensed" : "Available"}
                       </span>
                       <span
-                        className={`px-2 py-1 text-xs rounded-full ${
-                          artwork.payment_method === 'paypal'
-                            ? "bg-yellow-100 text-yellow-800"
-                            : "bg-blue-100 text-blue-800"
+                        className={`px-2 py-1 text-xs rounded-full whitespace-nowrap ${
+                          ArtworkStatus.isOnChainArtwork(artwork)
+                            ? "bg-blue-100 text-blue-800"
+                            : "bg-green-100 text-green-800"
                         }`}
                       >
-                        {artwork.payment_method === 'paypal' ? 'PayPal' : 'Crypto'}
+                        {ArtworkStatus.isOnChainArtwork(artwork) ? 'On-chain' : 'Off-chain'}
                       </span>
                     </div>
                   </div>
@@ -364,19 +577,40 @@ const MyArtworks = () => {
       View Details <ArrowRight className="w-4 h-4 ml-2" />
     </Link>
     
-    {(artwork.is_for_sale !== false) ? (
+    {/* ✅ NEW: Register on Blockchain button for off-chain artworks */}
+    {ArtworkStatus.isOffChainArtwork(artwork) && (
+      <button
+        onClick={() => handleRegisterOnChain(artwork)}
+        disabled={registeringArtworkId === artwork.id}
+        className="inline-flex items-center justify-center px-4 py-2 border border-purple-200 text-sm font-medium rounded-md text-purple-700 bg-purple-500 hover:bg-purple-600 w-full disabled:opacity-50 disabled:cursor-not-allowed"
+      >
+        {registeringArtworkId === (artwork.id || artwork._id || artwork.token_id) ? (
+          <>
+            <Loader className="w-4 h-4 mr-2 animate-spin" />
+            {registrationStep === 'preparing' ? 'Preparing...' : 'Confirming...'}
+          </>
+        ) : (
+          <>
+            <Wallet className="w-4 h-4 mr-2 text-white" />
+            <span className="text-white">Register on Blockchain</span>
+          </>
+        )}
+      </button>
+    )}
+    
+    {artwork.is_for_sale === true ? (
       <button 
         onClick={() => handleDelist(artwork)}
-        className="inline-flex items-center justify-center px-4 py-2 border border-red-200 text-sm font-medium rounded-md text-red-600 bg-red-50 hover:bg-red-100 w-full"
+        className="inline-flex items-center justify-center px-4 py-2 border border-red-200 text-sm font-medium rounded-md text-red-600 bg-red-500 hover:bg-red-600 w-full"
       >
-        Remove from Sale
+        <span className="text-white">Remove from Sale</span>
       </button>
     ) : (
       <button
         onClick={() => openResaleModal(artwork)}
         className="inline-flex items-center justify-center px-4 py-2 border border-transparent text-sm font-medium rounded-md text-white bg-blue-600 hover:bg-blue-700 w-full"
       >
-        List for Sale
+        <span className="text-white">List for Sale</span>
       </button>
     )}
 </div>
@@ -450,7 +684,7 @@ const MyArtworks = () => {
                   disabled={isSubmitting}
                   className="flex-1 py-2 px-4 bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-50"
                 >
-                  {isSubmitting ? 'Listing...' : 'Confirm Listing'}
+                  <span className="text-white">{isSubmitting ? 'Listing...' : 'Confirm Listing'}</span>
                 </button>
               </div>
             </form>
