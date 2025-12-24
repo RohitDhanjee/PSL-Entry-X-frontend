@@ -2014,17 +2014,17 @@ useEffect(() => {
                       for (let i = startPage; i <= endPage; i++) {
                         pages.push(
                           <button
-                            key={i}
-                            onClick={() => goToPage(i)}
-                            disabled={isLoadingMore}
-                            className={`px-4 py-2.5 min-w-[40px] rounded-lg transition-all duration-200 text-sm font-semibold shadow-sm active:scale-95 ${
-                              i === currentPage
-                                ? 'bg-gradient-to-br from-purple-600 to-purple-700 text-white hover:from-purple-700 hover:to-purple-800 shadow-md ring-2 ring-purple-300 ring-offset-2'
-                                : 'bg-white border-2 border-gray-300 text-gray-700 hover:border-purple-400 hover:bg-purple-50 disabled:opacity-50 disabled:cursor-not-allowed hover:shadow-md'
-                            }`}
-                          >
-                            {i}
-                          </button>
+  key={i}
+  onClick={() => goToPage(i)}
+  disabled={isLoadingMore}
+  className={`px-4 py-2.5 min-w-[40px] rounded-lg transition-all duration-200 text-sm font-semibold shadow-sm active:scale-95 ${
+    i === currentPage
+      ? 'bg-gradient-to-br from-purple-600 to-purple-700 !text-white hover:from-purple-700 hover:to-purple-800 shadow-md ring-2 ring-purple-300 ring-offset-2'
+      : 'bg-white border-2 border-gray-300 text-gray-700 hover:border-purple-400 hover:bg-purple-50 disabled:opacity-50 disabled:cursor-not-allowed hover:shadow-md'
+  }`}
+>
+  {i}
+</button>
                         );
                       }
                       
