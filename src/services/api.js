@@ -1778,10 +1778,18 @@ export const recommendationAPI = {
       if (paymentMethod && paymentMethod !== "all") {
         url += `&payment_method=${paymentMethod}`;
       }
-      const response = await api.get(url);
+      // ✅ Increased timeout for recommendations (60 seconds - complex operation)
+      const response = await api.get(url, {
+        timeout: 60000, // 60 seconds for recommendations
+      });
       return response.data;
     } catch (error) {
-      console.error("Failed to fetch recommendations:", error);
+      // ✅ Silent error handling - recommendations are non-critical
+      if (error.code === 'ECONNABORTED') {
+        console.warn("⚠️ Recommendations API timeout - continuing without recommendations");
+      } else {
+        console.warn("⚠️ Failed to fetch recommendations - continuing without recommendations");
+      }
       // Return empty recommendations if API fails
       return {
         recommendations: {
@@ -1791,6 +1799,8 @@ export const recommendationAPI = {
           upload_based: [],
           view_based: [],
         },
+        has_history: false,
+        message: "Recommendations unavailable",
       };
     }
   },

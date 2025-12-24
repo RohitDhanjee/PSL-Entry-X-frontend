@@ -1,8 +1,64 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import BoxCard from '../../../components/dashboard/BoxCard';
 import { artworksAPI, licensesAPI, transactionsAPI } from '../../../services/api';
 import { useAuth } from '../../../context/AuthContext';
 import { UserIdentifier, CurrencyConverter } from '../../../utils/currencyUtils';
+
+// Simple in-memory cache with TTL (Time To Live)
+const cache = new Map();
+const CACHE_TTL = 30000; // 30 seconds cache
+
+const getCachedData = (key) => {
+  const cached = cache.get(key);
+  if (cached && Date.now() - cached.timestamp < CACHE_TTL) {
+    return cached.data;
+  }
+  cache.delete(key);
+  return null;
+};
+
+const setCachedData = (key, data) => {
+  cache.set(key, { data, timestamp: Date.now() });
+};
+
+// Memoized Stat Card component to prevent unnecessary re-renders
+const StatCard = React.memo(({ stat, index }) => (
+  <div className="bg-white rounded-xl shadow-md p-6 border-l-4 border-purple-500 hover:shadow-lg transition-all duration-200">
+    <div className="flex justify-between items-start">
+      <div>
+        <p className="text-purple-600 text-sm font-medium">{stat.label}</p>
+        {stat.loading ? (
+          <div className="h-8 w-20 bg-gray-200 animate-pulse rounded mt-2"></div>
+        ) : (
+          <p className="text-2xl font-bold text-gray-800 mt-2">{stat.value}</p>
+        )}
+      </div>
+      <div className="bg-purple-100 p-3 rounded-full">
+        <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6 text-purple-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          {index === 0 ? (
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+          ) : index === 1 ? (
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+          ) : (
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+          )}
+        </svg>
+      </div>
+    </div>
+    <div className="mt-4">
+      <div className="flex items-center">
+        <div className={`h-2 rounded-full ${index === 0 ? 'bg-blue-500' : index === 1 ? 'bg-purple-500' : 'bg-indigo-500'} w-full`}>
+          <div 
+            className={`h-2 rounded-full ${index === 0 ? 'bg-blue-300' : index === 1 ? 'bg-purple-300' : 'bg-indigo-300'}`}
+            style={{ width: `${Math.min(100, (stat.value / (index === 0 ? 50 : index === 1 ? 10000 : 100)) * 100)}%` }}
+          ></div>
+        </div>
+      </div>
+    </div>
+  </div>
+));
+
+StatCard.displayName = 'StatCard';
 
 const DashboardHome = () => {
   const { user } = useAuth();
@@ -17,250 +73,249 @@ const DashboardHome = () => {
     activeLicenses: { value: 0, loading: true },
     piracy: { value: 0, loading: false }
   });
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const isFetchingRef = useRef(false);
 
-  // Get user identifier
-  const userIdentifier = UserIdentifier.getUserIdentifier(user);
-  // ✅ Use capability checks instead of user type
-  const availablePaymentMethods = UserIdentifier.getAvailablePaymentMethods(user);
-  const hasWallet = UserIdentifier.hasWalletAddress(user);
-  const hasPayPal = UserIdentifier.hasPaymentMethod(user, "paypal");
+  // Get user identifier - memoized to prevent recalculations
+  const userIdentifier = useMemo(() => UserIdentifier.getUserIdentifier(user), [user]);
+  const availablePaymentMethods = useMemo(() => UserIdentifier.getAvailablePaymentMethods(user), [user]);
+  const hasWallet = useMemo(() => UserIdentifier.hasWalletAddress(user), [user]);
+  const hasPayPal = useMemo(() => UserIdentifier.hasPaymentMethod(user, "paypal"), [user]);
 
-  useEffect(() => {
-    const fetchDashboardData = async () => {
-      try {
-        setLoading(true);
-        setError(null);
+  // Optimized data fetching with progressive updates
+  const fetchDashboardData = useCallback(async (skipCache = false) => {
+    if (!userIdentifier || isFetchingRef.current) return;
+    
+    isFetchingRef.current = true;
+    const cacheKey = `dashboard-${userIdentifier}`;
+    
+    try {
+      setError(null);
+      
+      // Check cache first (unless explicitly skipping)
+      if (!skipCache) {
+        const cached = getCachedData(cacheKey);
+        if (cached) {
+          setStats(cached.stats);
+          setBoxStats(cached.boxStats);
+          isFetchingRef.current = false;
+          return;
+        }
+      }
+
+      console.log(`📊 Fetching dashboard data for: ${userIdentifier}`);
+
+      // Progressive loading: Start with artworks (fastest) and show partial UI
+      // Fetch artworks first (only count needed)
+      const artworksPromise = artworksAPI.getByCreator(userIdentifier, { page: 1, size: 1 });
+      
+      // Update artworks immediately when ready
+      artworksPromise.then(artworksResponse => {
+        const totalArtworks = artworksResponse?.total || 0;
+        setStats(prev => prev.map((stat, idx) => 
+          idx === 0 ? { ...stat, value: totalArtworks, loading: false } : stat
+        ));
+        setBoxStats(prev => ({ ...prev, artworks: { value: totalArtworks, loading: false } }));
+      }).catch(err => {
+        console.error('❌ Artworks fetch failed:', err);
+        setStats(prev => prev.map((stat, idx) => 
+          idx === 0 ? { ...stat, loading: false } : stat
+        ));
+        setBoxStats(prev => ({ ...prev, artworks: { loading: false } }));
+      });
+
+      // Fetch licenses and transactions in parallel (but don't block UI)
+      const [artworksResponse, licensesResponse, transactionsResponse] = await Promise.allSettled([
+        artworksPromise,
+        licensesAPI.getByUser(userIdentifier, { as_licensee: false }),
+        transactionsAPI.getByUser(userIdentifier)
+      ]);
+
+      // Process artworks data
+      let totalArtworks = 0;
+      if (artworksResponse.status === 'fulfilled') {
+        totalArtworks = artworksResponse.value.total || 0;
+      }
+
+      // Process licenses data
+      let activeLicenses = 0;
+      let totalLicenses = 0;
+      if (licensesResponse.status === 'fulfilled') {
+        const licensesData = licensesResponse.value.data || licensesResponse.value.licenses || [];
+        totalLicenses = licensesResponse.value.total || licensesData.length || 0;
         
-        if (!userIdentifier) {
-          throw new Error('User identifier not available');
-        }
+        // Optimized: Use reduce instead of filter + length for better performance
+        activeLicenses = licensesData.reduce((count, license) => {
+          const isActive = license.is_active !== false;
+          const endDate = license.end_date ? new Date(license.end_date) : null;
+          const isNotExpired = !endDate || endDate > new Date();
+          return count + (isActive && isNotExpired ? 1 : 0);
+        }, 0);
+        
+        // Update licenses stats progressively
+        setStats(prev => prev.map((stat, idx) => 
+          idx === 2 ? { ...stat, value: activeLicenses, loading: false } : stat
+        ));
+        setBoxStats(prev => ({
+          ...prev,
+          licenses: { value: totalLicenses, loading: false },
+          activeLicenses: { value: activeLicenses, loading: false }
+        }));
+      } else {
+        console.error('❌ Licenses fetch failed:', licensesResponse.reason);
+        setStats(prev => prev.map((stat, idx) => 
+          idx === 2 ? { ...stat, loading: false } : stat
+        ));
+        setBoxStats(prev => ({
+          ...prev,
+          licenses: { ...prev.licenses, loading: false },
+          activeLicenses: { ...prev.activeLicenses, loading: false }
+        }));
+      }
 
-        console.log(`📊 Fetching dashboard data for: ${userIdentifier}`, {
-          availableMethods: availablePaymentMethods,
-          user: user
-        });
-
-        // Fetch all data in parallel
-        const [artworksResponse, licensesResponse, transactionsResponse] = await Promise.allSettled([
-          artworksAPI.getByCreator(userIdentifier, { page: 1, size: 1 }),
-          licensesAPI.getByUser(userIdentifier, { as_licensee: false }),
-          transactionsAPI.getByUser(userIdentifier)
-        ]);
-
-        // Process artworks data
-        let totalArtworks = 0;
-        if (artworksResponse.status === 'fulfilled') {
-          totalArtworks = artworksResponse.value.total || 0;
-          console.log(`✅ Artworks: ${totalArtworks} total`);
-        } else {
-          console.error('❌ Artworks fetch failed:', artworksResponse.reason);
-        }
-
-        // Process licenses data
-        let activeLicenses = 0;
-        let totalLicenses = 0;
-        if (licensesResponse.status === 'fulfilled') {
-          const licensesData = licensesResponse.value.data || licensesResponse.value.licenses || [];
-          totalLicenses = licensesResponse.value.total || licensesData.length || 0;
-          
-          // ✅ Better active license detection - check both is_active flag and end_date
-          activeLicenses = licensesData.filter(license => {
-            const isActive = license.is_active !== false; // Default to true if not set
-            const endDate = license.end_date ? new Date(license.end_date) : null;
-            const isNotExpired = !endDate || endDate > new Date();
-            return isActive && isNotExpired;
-          }).length;
-          
-          console.log(`✅ Licenses: ${totalLicenses} total, ${activeLicenses} active`, {
-            licenses: licensesData.length,
-            sample: licensesData[0] ? {
-              license_id: licensesData[0].license_id,
-              is_active: licensesData[0].is_active,
-              end_date: licensesData[0].end_date,
-              status: licensesData[0].status
-            } : null
-          });
-        } else {
-          console.error('❌ Licenses fetch failed:', licensesResponse.reason);
-        }
-
-        // Process transactions data
-        let totalEarnings = 0;
-        if (transactionsResponse.status === 'fulfilled') {
-          const transactionsData = transactionsResponse.value.data || [];
-          const royaltyTransactions = transactionsData.filter(tx => 
-            tx.transaction_type === 'ROYALTY_PAYMENT' && tx.status === 'CONFIRMED'
-          );
-          
-          // Sum earnings in ETH
-          totalEarnings = royaltyTransactions.reduce((sum, tx) => {
-            const value = parseFloat(tx.value) || 0;
-            return sum + value;
-          }, 0);
-          
-          console.log(`✅ Transactions: ${transactionsData.length} total, ${royaltyTransactions.length} royalty payments, ${totalEarnings} ETH earned`);
-        } else {
-          console.error('❌ Transactions fetch failed:', transactionsResponse.reason);
-        }
-
-        // ✅ Format earnings based on capabilities, not user type
-        let formattedEarnings;
+      // Process transactions data
+      let totalEarnings = 0;
+      let formattedEarnings = '$0';
+      if (transactionsResponse.status === 'fulfilled') {
+        const transactionsData = transactionsResponse.value.data || [];
+        // Optimized: Single pass reduce instead of filter + reduce
+        totalEarnings = transactionsData.reduce((sum, tx) => {
+          if (tx.transaction_type === 'ROYALTY_PAYMENT' && tx.status === 'CONFIRMED') {
+            return sum + (parseFloat(tx.value) || 0);
+          }
+          return sum;
+        }, 0);
+        
+        // Format earnings based on capabilities
         const usdEarnings = CurrencyConverter.ethToUsd(totalEarnings);
-        
         if (hasWallet) {
-          // Show both if wallet available
           formattedEarnings = `${CurrencyConverter.formatEth(totalEarnings)} (${CurrencyConverter.formatUsd(usdEarnings)})`;
         } else if (hasPayPal) {
-          // Show USD if only PayPal
           formattedEarnings = CurrencyConverter.formatUsd(usdEarnings);
         } else {
-          // Default: show both
           formattedEarnings = `${CurrencyConverter.formatEth(totalEarnings)} (${CurrencyConverter.formatUsd(usdEarnings)})`;
         }
-
-        // Update stats
-        setStats([
-          { label: 'Total Artworks Uploaded', value: totalArtworks, loading: false },
-          { label: 'Total Earning', value: formattedEarnings, loading: false },
-          { label: 'Active Licenses', value: activeLicenses, loading: false },
-        ]);
-
-        // Update box stats
-        setBoxStats({
-          artworks: { value: totalArtworks, loading: false },
-          licenses: { value: totalLicenses, loading: false },
-          activeLicenses: { value: activeLicenses, loading: false },
-          piracy: { value: 0, loading: false }
-        });
-
-        setLoading(false);
-      } catch (err) {
-        console.error('Error fetching dashboard data:', err);
-        setError(err.message);
-        setLoading(false);
         
-        // Set loading to false for all stats on error
-        setStats(stats.map(stat => ({ ...stat, loading: false })));
-        setBoxStats({
-          artworks: { ...boxStats.artworks, loading: false },
-          licenses: { ...boxStats.licenses, loading: false },
-          activeLicenses: { ...boxStats.activeLicenses, loading: false },
-          piracy: { ...boxStats.piracy, loading: false }
-        });
+        // Update earnings stat progressively
+        setStats(prev => prev.map((stat, idx) => 
+          idx === 1 ? { ...stat, value: formattedEarnings, loading: false } : stat
+        ));
+      } else {
+        console.error('❌ Transactions fetch failed:', transactionsResponse.reason);
+        setStats(prev => prev.map((stat, idx) => 
+          idx === 1 ? { ...stat, loading: false } : stat
+        ));
       }
-    };
 
+      // Cache the final results using already calculated values
+      const finalStats = [
+        { label: 'Total Artworks Uploaded', value: totalArtworks, loading: false },
+        { label: 'Total Earning', value: formattedEarnings, loading: false },
+        { label: 'Active Licenses', value: activeLicenses, loading: false }
+      ];
+      
+      const finalBoxStats = {
+        artworks: { value: totalArtworks, loading: false },
+        licenses: { value: totalLicenses, loading: false },
+        activeLicenses: { value: activeLicenses, loading: false },
+        piracy: { value: 0, loading: false }
+      };
+      
+      setCachedData(cacheKey, { stats: finalStats, boxStats: finalBoxStats });
+      
+    } catch (err) {
+      console.error('Error fetching dashboard data:', err);
+      setError(err.message);
+      
+      // Set loading to false for all stats on error
+      setStats(prev => prev.map(stat => ({ ...stat, loading: false })));
+      setBoxStats(prev => ({
+        artworks: { ...prev.artworks, loading: false },
+        licenses: { ...prev.licenses, loading: false },
+        activeLicenses: { ...prev.activeLicenses, loading: false },
+        piracy: { ...prev.piracy, loading: false }
+      }));
+    } finally {
+      isFetchingRef.current = false;
+    }
+  }, [userIdentifier, hasWallet, hasPayPal]);
+
+  useEffect(() => {
     if (userIdentifier) {
       fetchDashboardData();
     }
-  }, [userIdentifier]);
+  }, [userIdentifier, fetchDashboardData]);
 
-  const refreshData = async () => {
-    setStats(stats.map(stat => ({ ...stat, loading: true })));
-    setBoxStats({
-      artworks: { ...boxStats.artworks, loading: true },
-      licenses: { ...boxStats.licenses, loading: true },
-      activeLicenses: { ...boxStats.activeLicenses, loading: true },
-      piracy: { ...boxStats.piracy, loading: false }
-    });
-    setLoading(true);
+  const refreshData = useCallback(async () => {
+    setStats(prev => prev.map(stat => ({ ...stat, loading: true })));
+    setBoxStats(prev => ({
+      artworks: { ...prev.artworks, loading: true },
+      licenses: { ...prev.licenses, loading: true },
+      activeLicenses: { ...prev.activeLicenses, loading: true },
+      piracy: { ...prev.piracy, loading: false }
+    }));
     setError(null);
     
-    // Re-fetch data instead of reloading page
-    if (userIdentifier) {
-      try {
-        console.log('🔄 Refreshing dashboard data...');
-        
-        // Fetch all data in parallel
-        const [artworksResponse, licensesResponse, transactionsResponse] = await Promise.allSettled([
-          artworksAPI.getByCreator(userIdentifier, { page: 1, size: 1 }),
-          licensesAPI.getByUser(userIdentifier, { as_licensee: false }),
-          transactionsAPI.getByUser(userIdentifier)
-        ]);
+    // Force refresh by skipping cache
+    await fetchDashboardData(true);
+  }, [fetchDashboardData]);
 
-        // Process artworks data
-        let totalArtworks = 0;
-        if (artworksResponse.status === 'fulfilled') {
-          totalArtworks = artworksResponse.value.total || 0;
-        }
+  // Memoized loading state check
+  const isLoading = useMemo(() => {
+    return stats.some(stat => stat.loading) || 
+           Object.values(boxStats).some(box => box.loading);
+  }, [stats, boxStats]);
 
-        // Process licenses data
-        let activeLicenses = 0;
-        let totalLicenses = 0;
-        if (licensesResponse.status === 'fulfilled') {
-          const licensesData = licensesResponse.value.data || licensesResponse.value.licenses || [];
-          totalLicenses = licensesResponse.value.total || licensesData.length || 0;
-          activeLicenses = licensesData.filter(license => {
-            const isActive = license.is_active !== false;
-            const endDate = license.end_date ? new Date(license.end_date) : null;
-            const isNotExpired = !endDate || endDate > new Date();
-            return isActive && isNotExpired;
-          }).length;
-        }
+  // Memoize payment methods display
+  const paymentMethodsDisplay = useMemo(() => {
+    return availablePaymentMethods.length > 0 
+      ? availablePaymentMethods.map(m => m.charAt(0).toUpperCase() + m.slice(1)).join(', ')
+      : 'None';
+  }, [availablePaymentMethods]);
 
-        // Process transactions data
-        let totalEarnings = 0;
-        if (transactionsResponse.status === 'fulfilled') {
-          const transactionsData = transactionsResponse.value.data || [];
-          const royaltyTransactions = transactionsData.filter(tx => 
-            tx.transaction_type === 'ROYALTY_PAYMENT' && tx.status === 'CONFIRMED'
-          );
-          totalEarnings = royaltyTransactions.reduce((sum, tx) => {
-            const value = parseFloat(tx.value) || 0;
-            return sum + value;
-          }, 0);
-        }
-
-        // ✅ Format earnings based on capabilities, not user type
-        let formattedEarnings;
-        const usdEarnings = CurrencyConverter.ethToUsd(totalEarnings);
-        
-        if (hasWallet) {
-          // Show both if wallet available
-          formattedEarnings = `${CurrencyConverter.formatEth(totalEarnings)} (${CurrencyConverter.formatUsd(usdEarnings)})`;
-        } else if (hasPayPal) {
-          // Show USD if only PayPal
-          formattedEarnings = CurrencyConverter.formatUsd(usdEarnings);
-        } else {
-          // Default: show both
-          formattedEarnings = `${CurrencyConverter.formatEth(totalEarnings)} (${CurrencyConverter.formatUsd(usdEarnings)})`;
-        }
-
-        // Update stats
-        setStats([
-          { label: 'Total Artworks Uploaded', value: totalArtworks, loading: false },
-          { label: 'Total Earning', value: formattedEarnings, loading: false },
-          { label: 'Active Licenses', value: activeLicenses, loading: false },
-        ]);
-
-        // Update box stats
-        setBoxStats({
-          artworks: { value: totalArtworks, loading: false },
-          licenses: { value: totalLicenses, loading: false },
-          activeLicenses: { value: activeLicenses, loading: false },
-          piracy: { value: 0, loading: false }
-        });
-
-        setLoading(false);
-        console.log('✅ Dashboard data refreshed successfully');
-      } catch (err) {
-        console.error('Error refreshing dashboard data:', err);
-        setError(err.message);
-        setLoading(false);
-      }
+  // Memoize box card props to prevent unnecessary re-renders
+  const boxCardProps = useMemo(() => ({
+    artworks: {
+      title: "Total Artworks Uploaded",
+      count: boxStats.artworks.loading ? '...' : boxStats.artworks.value.toString(),
+      color: "blue",
+      icon: (
+        <svg xmlns="http://www.w3.org/2000/svg" className="h-8 w-8 text-blue-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+        </svg>
+      )
+    },
+    licenses: {
+      title: "Total Licenses Earned",
+      count: boxStats.licenses.loading ? '...' : boxStats.licenses.value.toString(),
+      color: "purple",
+      icon: (
+        <svg xmlns="http://www.w3.org/2000/svg" className="h-8 w-8 text-purple-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+        </svg>
+      )
+    },
+    activeLicenses: {
+      title: "Active Licenses Detected",
+      count: boxStats.activeLicenses.loading ? '...' : boxStats.activeLicenses.value.toString(),
+      color: "indigo",
+      icon: (
+        <svg xmlns="http://www.w3.org/2000/svg" className="h-8 w-8 text-indigo-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+        </svg>
+      )
+    },
+    piracy: {
+      title: "Piracy Cases Detected",
+      count: boxStats.piracy.value.toString(),
+      color: "gray",
+      icon: (
+        <svg xmlns="http://www.w3.org/2000/svg" className="h-8 w-8 text-gray-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+        </svg>
+      )
     }
-  };
-
-  if (loading) {
-    return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-gradient-to-br from-purple-50 to-blue-50 p-4">
-        <div className="animate-spin rounded-full h-16 w-16 border-b-2 border-purple-600 mb-4"></div>
-        <p className="text-purple-800 font-medium">Loading dashboard data...</p>
-      </div>
-    );
-  }
+  }), [boxStats]);
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-purple-50 to-blue-50 p-4 md:p-6">
@@ -272,7 +327,7 @@ const DashboardHome = () => {
             <p className="text-purple-700 mt-2">Welcome back! Here's your creative portfolio summary.</p>
             {/* User Type Indicator */}
             <p className="text-sm text-purple-600 mt-1">
-              Available Methods: {availablePaymentMethods.length > 0 ? availablePaymentMethods.map(m => m.charAt(0).toUpperCase() + m.slice(1)).join(', ') : 'None'}
+              Available Methods: {paymentMethodsDisplay}
             </p>
           </div>
           <button 
@@ -299,87 +354,19 @@ const DashboardHome = () => {
           </div>
         )}
 
-        {/* Stats Cards */}
+        {/* Stats Cards - Using memoized component */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
           {stats.map((stat, index) => (
-            <div key={index} className="bg-white rounded-xl shadow-md p-6 border-l-4 border-purple-500 hover:shadow-lg transition-all duration-200">
-              <div className="flex justify-between items-start">
-                <div>
-                  <p className="text-purple-600 text-sm font-medium">{stat.label}</p>
-                  {stat.loading ? (
-                    <div className="h-8 w-20 bg-gray-200 animate-pulse rounded mt-2"></div>
-                  ) : (
-                    <p className="text-2xl font-bold text-gray-800 mt-2">{stat.value}</p>
-                  )}
-                </div>
-                <div className="bg-purple-100 p-3 rounded-full">
-                  <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6 text-purple-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    {index === 0 ? (
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
-                    ) : index === 1 ? (
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                    ) : (
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
-                    )}
-                  </svg>
-                </div>
-              </div>
-              <div className="mt-4">
-                <div className="flex items-center">
-                  <div className={`h-2 rounded-full ${index === 0 ? 'bg-blue-500' : index === 1 ? 'bg-purple-500' : 'bg-indigo-500'} w-full`}>
-                    <div 
-                      className={`h-2 rounded-full ${index === 0 ? 'bg-blue-300' : index === 1 ? 'bg-purple-300' : 'bg-indigo-300'}`}
-                      style={{ width: `${Math.min(100, (stat.value / (index === 0 ? 50 : index === 1 ? 10000 : 100)) * 100)}%` }}
-                    ></div>
-                  </div>
-                </div>
-              </div>
-            </div>
+            <StatCard key={index} stat={stat} index={index} />
           ))}
         </div>
 
-        {/* Box Cards Grid */}
+        {/* Box Cards Grid - Using memoized props */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <BoxCard 
-            title="Total Artworks Uploaded" 
-            count={boxStats.artworks.loading ? '...' : boxStats.artworks.value.toString()}
-            icon={
-              <svg xmlns="http://www.w3.org/2000/svg" className="h-8 w-8 text-blue-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
-              </svg>
-            }
-            color="blue"
-          />
-          <BoxCard 
-            title="Total Licenses Earned" 
-            count={boxStats.licenses.loading ? '...' : boxStats.licenses.value.toString()}
-            icon={
-              <svg xmlns="http://www.w3.org/2000/svg" className="h-8 w-8 text-purple-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
-              </svg>
-            }
-            color="purple"
-          />
-          <BoxCard 
-            title="Active Licenses Detected" 
-            count={boxStats.activeLicenses.loading ? '...' : boxStats.activeLicenses.value.toString()}
-            icon={
-              <svg xmlns="http://www.w3.org/2000/svg" className="h-8 w-8 text-indigo-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
-              </svg>
-            }
-            color="indigo"
-          />
-          <BoxCard 
-            title="Piracy Cases Detected" 
-            count={boxStats.piracy.value.toString()}
-            icon={
-              <svg xmlns="http://www.w3.org/2000/svg" className="h-8 w-8 text-gray-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-              </svg>
-            }
-            color="gray"
-          />
+          <BoxCard {...boxCardProps.artworks} />
+          <BoxCard {...boxCardProps.licenses} />
+          <BoxCard {...boxCardProps.activeLicenses} />
+          <BoxCard {...boxCardProps.piracy} />
         </div>
 
         {/* Additional Info Section */}

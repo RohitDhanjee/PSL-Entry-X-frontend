@@ -33,35 +33,40 @@ const WalletButton = () => {
     user,
   } = useAuth();
 
-  // ✅ Admin-controlled: Hide wallet button if crypto is disabled or settings are loading
-  if (settingsLoading) return null;
-  if (!enableCrypto) return null;
-
   // ✅ Calculate isFullyConnected here
   const isFullyConnected = connected && 
                           account && 
                           user?.wallet_address && 
                           user.wallet_address.toLowerCase() === account.toLowerCase();
 
+  // ⚡ FIXED: Move useEffect BEFORE any conditional returns (Rules of Hooks)
   // Debug the wallet connection state
   useEffect(() => {
-    console.log("WalletButton Debug State:", {
-      isAuthenticated,
-      connected,
-      account: account
-        ? `${account.substring(0, 6)}...${account.substring(
-            account.length - 4
-          )}`
-        : null,
-      isWalletConnected,
-      isFullyConnected, // ✅ Add this
-      userWalletAddress: user?.wallet_address,
-      addressMatch:
-        user?.wallet_address?.toLowerCase() === account?.toLowerCase(),
-      fullAccount: account,
-      fullUserWallet: user?.wallet_address,
-    });
-  }, [isAuthenticated, connected, account, isWalletConnected, user, isFullyConnected]);
+    // Only log if component should be visible (avoid unnecessary logs)
+    if (!settingsLoading && enableCrypto) {
+      console.log("WalletButton Debug State:", {
+        isAuthenticated,
+        connected,
+        account: account
+          ? `${account.substring(0, 6)}...${account.substring(
+              account.length - 4
+            )}`
+          : null,
+        isWalletConnected,
+        isFullyConnected, // ✅ Add this
+        userWalletAddress: user?.wallet_address,
+        addressMatch:
+          user?.wallet_address?.toLowerCase() === account?.toLowerCase(),
+        fullAccount: account,
+        fullUserWallet: user?.wallet_address,
+      });
+    }
+  }, [isAuthenticated, connected, account, isWalletConnected, user, isFullyConnected, settingsLoading, enableCrypto]);
+
+  // ✅ Admin-controlled: Hide wallet button if crypto is disabled or settings are loading
+  // ⚡ FIXED: All hooks must be called BEFORE any conditional returns
+  if (settingsLoading) return null;
+  if (!enableCrypto) return null;
 
   // Handle the wallet connection process
   const handleConnectWallet = async () => {

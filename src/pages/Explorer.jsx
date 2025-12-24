@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useMemo, useCallback, memo } from "react";
 import { Link } from "react-router-dom";
 import { useWeb3 } from "../context/Web3Context";
 import { useAuth } from "../context/AuthContext";
@@ -8,6 +8,7 @@ import {
   Search,
   Filter,
   ArrowRight,
+  ArrowLeft,
   ShoppingCart,
   FileText,
   Sparkles,
@@ -16,38 +17,74 @@ import {
   Wallet,
   CreditCard,
   Database,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 import LoadingSpinner from "../components/common/LoadingSpinner";
 import toast from "react-hot-toast";
 import { CurrencyConverter, ArtworkStatus } from "../utils/currencyUtils"; // Moved this import up
 
-// ArtworkCard component definition - moved before Explorer component
-const ArtworkCard = ({ artwork, currentAccount, isRecommended, currentUserId }) => {
-  // ✅ Check ownership for both crypto (owner_address) and PayPal (owner_id) artworks
-  const isCryptoOwner = 
-    currentAccount &&
-    artwork.owner_address &&
-    currentAccount.toLowerCase() === artwork.owner_address.toLowerCase();
-  
-  const isPayPalOwner = 
-    currentUserId &&
-    artwork.owner_id &&
-    String(currentUserId).trim() === String(artwork.owner_id).trim();
-  
-  const isOwner = isCryptoOwner || isPayPalOwner;
+// ✅ OPTIMIZATION: Skeleton loader for better perceived performance
+const ArtworkSkeleton = () => (
+  <div className="bg-white rounded-lg shadow-md overflow-hidden border border-gray-200 animate-pulse">
+    <div className="bg-gradient-to-br from-gray-200 to-gray-300 h-48"></div>
+    <div className="p-6">
+      <div className="flex justify-between items-start mb-2">
+        <div className="h-5 bg-gray-200 rounded w-2/3"></div>
+        <div className="h-5 bg-gray-200 rounded-full w-20"></div>
+      </div>
+      <div className="space-y-2 mb-4">
+        <div className="h-3 bg-gray-200 rounded w-full"></div>
+        <div className="h-3 bg-gray-200 rounded w-4/5"></div>
+      </div>
+      <div className="flex justify-between items-center mb-4">
+        <div className="h-10 bg-gray-200 rounded w-1/4"></div>
+        <div className="h-10 bg-gray-200 rounded w-1/4"></div>
+        <div className="h-10 bg-gray-200 rounded w-1/4"></div>
+      </div>
+      <div className="flex gap-2">
+        <div className="h-10 bg-gray-200 rounded flex-1"></div>
+        <div className="h-10 bg-gray-200 rounded w-16"></div>
+        <div className="h-10 bg-gray-200 rounded w-20"></div>
+      </div>
+    </div>
+  </div>
+);
 
-  // Get image URL from database (GridFS) instead of IPFS
-  const getImageUrl = () => {
+// ArtworkCard component definition - moved before Explorer component
+// ✅ OPTIMIZED: Memoized to prevent unnecessary re-renders
+const ArtworkCard = memo(({ artwork, currentAccount, isRecommended, currentUserId }) => {
+  // ✅ OPTIMIZATION: Image loading state for progressive loading
+  const [imageLoaded, setImageLoaded] = useState(false);
+  const [imageError, setImageError] = useState(false);
+  
+  // ✅ OPTIMIZED: Memoized ownership check
+  const isOwner = useMemo(() => {
+    const isCryptoOwner = 
+      currentAccount &&
+      artwork.owner_address &&
+      currentAccount.toLowerCase() === artwork.owner_address.toLowerCase();
+    
+    const isPayPalOwner = 
+      currentUserId &&
+      artwork.owner_id &&
+      String(currentUserId).trim() === String(artwork.owner_id).trim();
+    
+    return isCryptoOwner || isPayPalOwner;
+  }, [currentAccount, artwork.owner_address, currentUserId, artwork.owner_id]);
+
+  // ✅ OPTIMIZED: Memoized image URL
+  const imageUrl = useMemo(() => {
     if (artwork.token_id) {
       const baseUrl = import.meta.env.VITE_BASE_URL_BACKEND || '';
       const cleanBaseUrl = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
       return `${cleanBaseUrl}/artwork/${artwork.token_id}/image`;
     }
     return null;
-  };
+  }, [artwork.token_id]);
 
-  // Format price display with dual currency
-  const formatArtworkPrice = (artwork) => {
+  // ✅ OPTIMIZED: Memoized price formatting
+  const priceDisplay = useMemo(() => {
     if (!artwork.price) return null;
     
     const ethPrice = artwork.price;
@@ -64,13 +101,10 @@ const ArtworkCard = ({ artwork, currentAccount, isRecommended, currentUserId }) 
         </p>
       </div>
     );
-  };
+  }, [artwork.price]);
 
-  const imageUrl = getImageUrl();
-
-  // ✅ Add registration status badge (NEW: On-chain/Off-chain)
-  const getRegistrationBadge = () => {
-    const isOnChain = ArtworkStatus.isOnChainArtwork(artwork);
+  // ✅ OPTIMIZED: Memoized registration badge
+  const registrationBadge = useMemo(() => {
     const registrationMethod = ArtworkStatus.getRegistrationMethod(artwork);
     
     if (registrationMethod === "on-chain") {
@@ -88,7 +122,7 @@ const ArtworkCard = ({ artwork, currentAccount, isRecommended, currentUserId }) 
         </span>
       );
     }
-  };
+  }, [artwork]);
 
   return (
     <div className="bg-white rounded-lg shadow-md overflow-hidden border border-gray-200 hover:shadow-xl transition-all relative">
@@ -102,11 +136,11 @@ const ArtworkCard = ({ artwork, currentAccount, isRecommended, currentUserId }) 
         </div>
       )}
       
-      <div className="bg-gray-100 h-48 flex items-center justify-center relative">
+      <div className="bg-gray-100 h-48 flex items-center justify-center relative overflow-hidden">
         {imageUrl ? (
           <>
             {/* Registration Badge - top right */}
-            {getRegistrationBadge()}
+            {registrationBadge}
             {/* DB Badge - below registration badge */}
             <div className="absolute top-10 right-2 z-20">
               <div className="bg-blue-500 text-white text-xs px-2 py-1 rounded-full flex items-center shadow-md">
@@ -114,21 +148,37 @@ const ArtworkCard = ({ artwork, currentAccount, isRecommended, currentUserId }) 
                 DB
               </div>
             </div>
+            
+            {/* ✅ OPTIMIZATION: Loading skeleton while image loads */}
+            {!imageLoaded && !imageError && (
+              <div className="absolute inset-0 bg-gradient-to-br from-gray-200 via-gray-300 to-gray-200 animate-pulse" />
+            )}
+            
+            {/* ✅ OPTIMIZED: Lazy loading with smooth fade-in */}
+            {!imageError && (
             <img
               src={imageUrl}
               alt={artwork.title || `Artwork ${artwork.token_id}`}
-              className="w-full h-full object-cover"
-              onError={(e) => {
-                // Hide image and show placeholder on error
-                e.target.style.display = 'none';
-                const placeholder = e.target.parentElement.querySelector('.image-placeholder');
-                if (placeholder) placeholder.style.display = 'flex';
-              }}
-            />
-            <div className="image-placeholder text-center absolute inset-0 flex flex-col items-center justify-center" style={{ display: 'none' }}>
+                className={`w-full h-full object-cover transition-opacity duration-500 ${
+                  imageLoaded ? 'opacity-100' : 'opacity-0'
+                }`}
+              loading="lazy"
+              decoding="async"
+                onLoad={() => setImageLoaded(true)}
+                onError={() => {
+                  setImageLoaded(true);
+                  setImageError(true);
+                }}
+              />
+            )}
+            
+            {/* Error placeholder */}
+            {imageError && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center bg-gray-100">
               <Palette className="w-12 h-12 text-gray-400 mx-auto mb-2" />
               <p className="text-sm text-gray-500">Image unavailable</p>
             </div>
+            )}
           </>
         ) : (
           <div className="text-center">
@@ -171,7 +221,7 @@ const ArtworkCard = ({ artwork, currentAccount, isRecommended, currentUserId }) 
           {/* Price in the middle */}
           {artwork.price && (
             <div className="text-center flex-1 mx-6">
-              {formatArtworkPrice(artwork)}
+              {priceDisplay}
             </div>
           )}
           
@@ -223,20 +273,38 @@ const ArtworkCard = ({ artwork, currentAccount, isRecommended, currentUserId }) 
       </div>
     </div>
   );
-};
+}, (prevProps, nextProps) => {
+  // ✅ Custom comparison function for better memoization
+  return (
+    prevProps.artwork._id === nextProps.artwork._id &&
+    prevProps.artwork.is_for_sale === nextProps.artwork.is_for_sale &&
+    prevProps.currentAccount === nextProps.currentAccount &&
+    prevProps.currentUserId === nextProps.currentUserId &&
+    prevProps.isRecommended === nextProps.isRecommended
+  );
+});
+
+ArtworkCard.displayName = 'ArtworkCard';
 
 // Main Explorer component
 const Explorer = () => {
+  // ✅ OPTIMIZATION: Feature flags for easy enable/disable
+  const ENABLE_PROGRESSIVE_LOADING = true; // Fast first page load
+  const ENABLE_CACHING = true; // LocalStorage caching
+  const ENABLE_SKELETON_UI = true; // Skeleton loaders
+  const CACHE_DURATION = 5 * 60 * 1000; // 5 minutes cache
+  const CACHE_KEY_PREFIX = 'explorer_cache_';
+  
   const { account, isCorrectNetwork } = useWeb3();
   const { isAuthenticated, user } = useAuth();
   const [isLoading, setIsLoading] = useState(true);
   const [isSearching, setIsSearching] = useState(false);
   
   // All artworks data
-  const [allArtworks, setAllArtworks] = useState([]);
+  const [allArtworks, setAllArtworks] = useState([]); // ✅ Store ALL artworks for proper reordering
   const [recommendedArtworks, setRecommendedArtworks] = useState([]);
   
-  // Display data (merged: recommended first + remaining artworks)
+  // Display data (reordered: recommended first + remaining artworks)
   const [displayedArtworks, setDisplayedArtworks] = useState([]);
   
   const [searchTerm, setSearchTerm] = useState("");
@@ -253,20 +321,126 @@ const Explorer = () => {
   const [activeRegistrationFilter, setActiveRegistrationFilter] = useState("all"); // "all", "on-chain", "off-chain"
   const [artworkCounts, setArtworkCounts] = useState({ total: 0, crypto: 0, paypal: 0 });
   
+  // ✅ OPTIMIZED: Pagination state for progressive loading
+  const [currentPage, setCurrentPage] = useState(1);
+  const [hasMore, setHasMore] = useState(true);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [totalPages, setTotalPages] = useState(1);
+  const itemsPerPage = 10;
+  const currentPageRef = useRef(1);
+  const allArtworksRef = useRef([]);
+  const recommendedArtworksRef = useRef([]);
+  
   // ✅ Ref to track if initial load has completed (prevent filter useEffect from running on mount)
   const isInitialMount = useRef(true);
   
-  // Helper to extract user ID from various sources
-  const getEffectiveUserId = () => {
+  // ✅ FIXED: Helper function to update page and keep ref in sync
+  const updatePage = useCallback((newPage) => {
+    setCurrentPage(newPage);
+    currentPageRef.current = newPage;
+  }, []);
+
+  const setAllArtworksWithRef = (artworks) => {
+    allArtworksRef.current = artworks;
+    setAllArtworks(artworks);
+  };
+  
+  const setRecommendedArtworksWithRef = (artworks) => {
+    recommendedArtworksRef.current = artworks;
+    setRecommendedArtworks(artworks);
+  };
+  
+  // ✅ OPTIMIZATION: Caching helper functions
+  const getCacheKey = useCallback((filter) => {
+    return `${CACHE_KEY_PREFIX}${filter}_${user?.id || 'guest'}`;
+  }, [CACHE_KEY_PREFIX, user?.id]);
+  
+  const getCachedData = useCallback((filter) => {
+    if (!ENABLE_CACHING) return null;
+    
+    try {
+      const cacheKey = getCacheKey(filter);
+      const cached = localStorage.getItem(cacheKey);
+      if (!cached) return null;
+      
+      const { data, timestamp } = JSON.parse(cached);
+      const age = Date.now() - timestamp;
+      
+      if (age < CACHE_DURATION) {
+        console.log(`✅ Cache hit: ${cacheKey} (${Math.round(age / 1000)}s old)`);
+        return data;
+      } else {
+        console.log(`🗑️ Cache expired: ${cacheKey}`);
+        localStorage.removeItem(cacheKey);
+        return null;
+      }
+    } catch (error) {
+      console.error('❌ Cache read error:', error);
+      return null;
+    }
+  }, [ENABLE_CACHING, getCacheKey, CACHE_DURATION]);
+  
+  const setCachedData = useCallback((filter, data) => {
+    if (!ENABLE_CACHING || !data || data.length === 0) return;
+    
+    try {
+      const cacheKey = getCacheKey(filter);
+      const cacheData = {
+        data,
+        timestamp: Date.now(),
+        version: '1.0'
+      };
+      localStorage.setItem(cacheKey, JSON.stringify(cacheData));
+      console.log(`💾 Cached ${data.length} artworks: ${cacheKey}`);
+    } catch (error) {
+      console.error('❌ Cache write error:', error);
+      // Clear old cache if quota exceeded
+      if (error.name === 'QuotaExceededError') {
+        console.log('🗑️ Clearing old cache due to quota...');
+        Object.keys(localStorage)
+          .filter(key => key.startsWith(CACHE_KEY_PREFIX))
+          .forEach(key => localStorage.removeItem(key));
+      }
+    }
+  }, [ENABLE_CACHING, getCacheKey, CACHE_KEY_PREFIX]);
+  
+  const clearCache = useCallback(() => {
+    try {
+      Object.keys(localStorage)
+        .filter(key => key.startsWith(CACHE_KEY_PREFIX))
+        .forEach(key => localStorage.removeItem(key));
+      console.log('🗑️ Cache cleared');
+    } catch (error) {
+      console.error('❌ Cache clear error:', error);
+    }
+  }, [CACHE_KEY_PREFIX]);
+  
+  // ✅ OPTIMIZATION: Request deduplication - track in-flight requests
+  const inFlightRequests = useRef(new Map());
+  const abortControllers = useRef(new Map());
+  
+  // ✅ OPTIMIZATION: Create AbortController for request cancellation
+  const createAbortController = (key) => {
+    // Cancel previous request with same key
+    const prevController = abortControllers.current.get(key);
+    if (prevController) {
+      prevController.abort();
+    }
+    
+    const controller = new AbortController();
+    abortControllers.current.set(key, controller);
+    return controller;
+  };
+  
+  // ✅ OPTIMIZED: Memoized user ID to prevent unnecessary recalculations
+  const effectiveUserId = useMemo(() => {
     // Priority 1: Direct user ID from auth context
     if (user?.id) {
-      console.log('✅ Using user.id from auth context:', user.id);
       return user.id;
     }
     
     // Priority 2: Check for user ID in different properties
     if (user?._id) {
-      console.log('✅ Using user._id from auth context:', user._id);
       return user._id;
     }
     
@@ -277,7 +451,6 @@ const Explorer = () => {
         const payload = JSON.parse(atob(token.split('.')[1]));
         const userIdFromToken = payload.userId || payload.user_id || payload.sub || payload.id;
         if (userIdFromToken) {
-          console.log('✅ Using user ID from JWT token:', userIdFromToken);
           return userIdFromToken;
         }
       } catch (error) {
@@ -287,42 +460,118 @@ const Explorer = () => {
     
     // Priority 4: Use wallet address as fallback (if your backend supports it)
     if (account) {
-      console.log('⚠️ Using wallet address as user ID fallback:', account);
       return account.toLowerCase();
     }
     
-    console.log('❌ No user ID available from any source');
     return null;
-  };
+  }, [user?.id, user?._id, account]);
+  
+  // ✅ OPTIMIZED: Memoized recommended artwork IDs Set for O(1) lookup
+  const recommendedIdsSet = useMemo(() => {
+    const ids = new Set();
+    recommendedArtworks.forEach(art => {
+      const id = art._id || art.id;
+      if (id) ids.add(id.toString());
+    });
+    return ids;
+  }, [recommendedArtworks]);
 
   // Fetch all artworks
-  // ✅ Fetch artwork counts
-  const fetchArtworkCounts = async () => {
+  // ✅ Fetch artwork counts - FIXED: Wrapped in useCallback
+  const fetchArtworkCounts = useCallback(async () => {
     try {
       console.log("🔄 Fetching artwork counts...");
       const counts = await artworksAPI.getCounts();
       console.log("✅ Artwork counts received:", counts);
       setArtworkCounts(counts);
+      
+      // ✅ Update total pages when counts are fetched
+      if (counts.total > 0) {
+        const calculatedPages = Math.ceil(counts.total / itemsPerPage);
+        setTotalPages(calculatedPages);
+      }
+      
       return counts;
     } catch (error) {
       console.error("❌ Error fetching artwork counts:", error);
       toast.error("Failed to load artwork counts");
       return { total: 0, on_chain: 0, off_chain: 0, crypto: 0, paypal: 0 };
     }
-  };
+  }, [itemsPerPage]); // ✅ Only itemsPerPage dependency needed
 
-  const fetchAllArtworks = async () => {
+  // ✅ SIMPLE: Fetch ALL artworks
+  const fetchAllArtworksComplete = useCallback(async () => {
     try {
-      // ✅ Filter by registration_method (on-chain/off-chain) using is_on_chain parameter
-      // ✅ Further reduced page size for much faster initial load
-      const params = { page: 1, size: 20 }; // Reduced to 15 for faster loading
+      const counts = await fetchArtworkCounts();
+      const total = counts.total || 0;
+      if (total === 0) return [];
+      
+      // Fetch all pages
+      const pageSize = 100;
+      const totalPages = Math.ceil(total / pageSize);
+      const fetchPromises = [];
+      
+      for (let page = 1; page <= totalPages; page++) {
+        const params = { page, size: pageSize };
+        if (activeRegistrationFilter === "on-chain") params.is_on_chain = true;
+        else if (activeRegistrationFilter === "off-chain") params.is_on_chain = false;
+        fetchPromises.push(artworksAPI.getAll(params));
+      }
+      
+      const responses = await Promise.all(fetchPromises);
+      let allArtworks = [];
+      
+      responses.forEach(response => {
+        const artworks = response?.data || response?.artworks || response?.results || (Array.isArray(response) ? response : []);
+        allArtworks = [...allArtworks, ...artworks];
+      });
+      
+      // Filter for sale and remove duplicates
+      const seenIds = new Set();
+      return allArtworks.filter(art => {
+        if (!art || art.is_for_sale === false) return false;
+        const id = (art._id || art.id)?.toString();
+        if (!id || seenIds.has(id)) return false;
+        seenIds.add(id);
+        return true;
+      });
+    } catch (error) {
+      console.error("❌ Error fetching all artworks:", error);
+      return [];
+    }
+  }, [activeRegistrationFilter, fetchArtworkCounts]);
+
+  // ✅ OPTIMIZED: useCallback to prevent function recreation with request deduplication
+  const fetchAllArtworks = useCallback(async (page = 1, append = false) => {
+    // ✅ OPTIMIZATION: Request deduplication - prevent duplicate requests
+    const requestKey = `artworks-${page}-${activeRegistrationFilter}`;
+    
+    // Check if request is already in flight
+    if (inFlightRequests.current.has(requestKey)) {
+      console.log(`⏭️ Skipping duplicate request: ${requestKey}`);
+      return inFlightRequests.current.get(requestKey);
+    }
+    
+    // Create abort controller for this request
+    const abortController = createAbortController(requestKey);
+    
+    try {
+      // ✅ OPTIMIZED: Reduced initial page size for faster loading
+      const params = { page, size: 10 }; // Reduced to 10 for faster initial load
       if (activeRegistrationFilter === "on-chain") {
         params.is_on_chain = true;
       } else if (activeRegistrationFilter === "off-chain") {
         params.is_on_chain = false;
       }
       
-      const response = await artworksAPI.getAll(params);
+      // Create request promise
+      const requestPromise = artworksAPI.getAll(params);
+      inFlightRequests.current.set(requestKey, requestPromise);
+      
+      const response = await requestPromise;
+      
+      // Remove from in-flight after completion
+      inFlightRequests.current.delete(requestKey);
       
       // ✅ Handle multiple response formats - simplified
       let artworks = [];
@@ -336,39 +585,96 @@ const Explorer = () => {
         artworks = Array.isArray(response.results) ? response.results : [];
       }
       
+      // ✅ Update pagination state
+      if (response?.has_next !== undefined) {
+        setHasMore(response.has_next);
+      } else {
+        setHasMore(artworks.length === params.size);
+      }
+      
+      // ✅ Calculate total pages based on total count
+      if (response?.total !== undefined) {
+        const calculatedPages = Math.ceil(response.total / itemsPerPage);
+        setTotalPages(calculatedPages);
+      } else if (response?.count !== undefined) {
+        const calculatedPages = Math.ceil(response.count / itemsPerPage);
+        setTotalPages(calculatedPages);
+      } else if (artworkCounts.total > 0) {
+        const calculatedPages = Math.ceil(artworkCounts.total / itemsPerPage);
+        setTotalPages(calculatedPages);
+      }
+      
       // ✅ Filter out artworks that are not for sale (is_for_sale = false)
       // Backend should already filter, but add frontend filter as safety check
       const artworksForSale = artworks.filter(artwork => {
         return artwork && artwork.is_for_sale !== false;
       });
       
-      setAllArtworks(artworksForSale);
+      if (append) {
+        setAllArtworks(prev => {
+          // ✅ Prevent duplicates when appending
+          const existingIds = new Set(prev.map(a => (a._id || a.id)?.toString()));
+          const newArtworks = artworksForSale.filter(a => {
+            const id = (a._id || a.id)?.toString();
+            return id && !existingIds.has(id);
+          });
+          const updated = [...prev, ...newArtworks];
+          allArtworksRef.current = updated;
+          return updated;
+        });
+      } else {
+        setAllArtworksWithRef(artworksForSale);
+      }
+      
       return artworksForSale;
     } catch (error) {
+      // Remove from in-flight on error
+      inFlightRequests.current.delete(requestKey);
+      
+      // Don't show error if request was aborted (cancelled)
+      if (error.name === 'AbortError' || abortController.signal.aborted) {
+        console.log(`🚫 Request cancelled: ${requestKey}`);
+        return [];
+      }
+      
       // Only show error toast if it's not a network error or if it's a real API error
       if (error.response?.status !== 401) {
         toast.error("Failed to load artworks. Please try refreshing the page.");
       }
       
       // Return empty array to prevent crashes
-      setAllArtworks([]);
+      if (!append) {
+        setAllArtworks([]);
+      }
+      setHasMore(false);
       return [];
     }
-  };
+  }, [activeRegistrationFilter]);
 
-  // Fetch personalized recommendations (filtered by registration method)
-  const fetchRecommendations = async (effectiveUserId = null) => {
-    const userId = effectiveUserId || getEffectiveUserId();
+  // ✅ OPTIMIZED: useCallback for recommendations
+  const fetchRecommendations = useCallback(async (userId = null) => {
+    const targetUserId = userId || effectiveUserId;
     
-    if (!userId) {
+    if (!targetUserId) {
       console.log('⚠️ No user ID available - skipping recommendations');
-      setRecommendedArtworks([]);
+      setRecommendedArtworksWithRef([]);
       setHasRecommendations(false);
       return [];
     }
+
+    // ✅ FIXED: Prevent duplicate recommendation requests
+    const requestKey = `recommendations-${targetUserId}-${activeRegistrationFilter}`;
     
-    console.log(`🎯 Fetching recommendations for user: ${userId} (registration filter: ${activeRegistrationFilter})`);
+    // Check if request is already in flight
+    if (inFlightRequests.current.has(requestKey)) {
+      console.log(`⏭️ Skipping duplicate recommendation request: ${requestKey}`);
+      return inFlightRequests.current.get(requestKey);
+    }
     
+    console.log(`🎯 Fetching recommendations for user: ${targetUserId} (registration filter: ${activeRegistrationFilter})`);
+    
+    // Create and track the request promise
+    const requestPromise = (async () => {
     try {
       // ✅ Convert registration_method filter to backend API parameter
       // Note: Backend API still uses "payment_method" parameter name for backward compatibility,
@@ -380,7 +686,7 @@ const Explorer = () => {
         registrationFilterParam = "paypal"; // Maps to off-chain artworks
       }
       
-      const response = await recommendationAPI.getRecommendations(userId, 10, registrationFilterParam);
+      const response = await recommendationAPI.getRecommendations(targetUserId, 10, registrationFilterParam);
       console.log('📦 Recommendations response:', response);
       
       // Handle different response formats
@@ -405,54 +711,103 @@ const Explorer = () => {
       
       console.log(`📊 Combined recommendations: ${allRecommended.length} artworks`);
       
-      // ✅ Filter out invalid artworks and ensure they're for sale
-      const validRecommended = allRecommended.filter(artwork => {
-        if (!artwork) return false;
-        // Must have an ID
-        const hasId = artwork._id || artwork.id || artwork.token_id;
-        if (!hasId) {
-          console.warn('⚠️ Recommendation missing ID:', artwork);
-          return false;
+      // ✅ STEP 1: Remove duplicates FIRST (before filtering by is_for_sale)
+      // This prevents the same artwork from being counted multiple times
+      const seenIds = new Set();
+      const deduplicatedRecommended = [];
+      const duplicates = [];
+      
+      allRecommended.forEach((artwork, index) => {
+        if (!artwork) {
+          console.warn(`⚠️ Recommendation ${index} is null/undefined`);
+          return;
         }
+        
+        // Must have an ID to deduplicate
+        const artId = (artwork._id || artwork.id || artwork.token_id)?.toString();
+        if (!artId) {
+          console.warn(`⚠️ Recommendation ${index} missing ID:`, {
+            artwork,
+            title: artwork.title,
+            _id: artwork._id,
+            id: artwork.id,
+            token_id: artwork.token_id
+          });
+          return;
+        }
+        
+        if (seenIds.has(artId)) {
+          duplicates.push({
+            index,
+            id: artId,
+            title: artwork.title
+          });
+          console.log(`🔄 Duplicate recommendation found (removed):`, {
+            id: artId,
+            title: artwork.title,
+            index
+          });
+        } else {
+          seenIds.add(artId);
+          deduplicatedRecommended.push(artwork);
+        }
+      });
+      
+      if (duplicates.length > 0) {
+        console.log(`🔄 Removed ${duplicates.length} duplicate recommendations:`, duplicates);
+      }
+      console.log(`✅ After deduplication: ${deduplicatedRecommended.length} unique artworks`);
+      
+      // ✅ STEP 2: Filter out invalid artworks and ensure they're for sale
+      const validRecommended = deduplicatedRecommended.filter((artwork, index) => {
         // Must be for sale
         if (artwork.is_for_sale === false) {
-          console.debug('🚫 Filtered out recommendation not for sale:', artwork._id || artwork.id);
+          console.warn(`🚫 Filtered out recommendation not for sale:`, {
+            id: artwork._id || artwork.id || artwork.token_id,
+            title: artwork.title,
+            is_for_sale: artwork.is_for_sale
+          });
           return false;
         }
         return true;
       });
       
-      // Remove duplicates from recommendations themselves
-      const uniqueRecommended = validRecommended.filter((artwork, index, self) => {
-        const artId = artwork._id || artwork.id || artwork.token_id?.toString();
-        if (!artId) return false;
-        return index === self.findIndex((a) => {
-          const aId = a._id || a.id || a.token_id?.toString();
-          return aId && aId.toString() === artId.toString();
-        });
-      });
+      console.log(`✅ After validation (is_for_sale check): ${validRecommended.length} valid recommendations`);
       
-      console.log(`✅ Unique valid recommendations: ${uniqueRecommended.length} artworks`);
-      if (uniqueRecommended.length > 0) {
-        console.log('🆔 Recommended artwork IDs:', uniqueRecommended.map(a => a._id || a.id || a.token_id));
+      console.log(`✅ Final unique valid recommendations: ${validRecommended.length} artworks`);
+      if (validRecommended.length > 0) {
+        console.log('🆔 Recommended artwork IDs:', validRecommended.map(a => ({
+          _id: a._id,
+          id: a.id,
+          token_id: a.token_id,
+          title: a.title,
+          is_for_sale: a.is_for_sale
+        })));
+      }
+      
+      // Log the difference
+      if (allRecommended.length !== validRecommended.length) {
+        const filteredCount = allRecommended.length - validRecommended.length;
+        console.log(`📊 Recommendation filtering summary: ${allRecommended.length} total → ${deduplicatedRecommended.length} after deduplication → ${validRecommended.length} after validation`);
+        console.log(`   Removed: ${duplicates.length} duplicates + ${filteredCount - duplicates.length} not for sale = ${filteredCount} total filtered`);
       }
       
       // ✅ Debug: Log artwork status for recommendations
-      if (uniqueRecommended.length > 0) {
-        const onChainCount = uniqueRecommended.filter(art => ArtworkStatus.isOnChainArtwork(art)).length;
-        const offChainCount = uniqueRecommended.filter(art => ArtworkStatus.isOffChainArtwork(art)).length;
+      if (validRecommended.length > 0) {
+        const onChainCount = validRecommended.filter(art => ArtworkStatus.isOnChainArtwork(art)).length;
+        const offChainCount = validRecommended.filter(art => ArtworkStatus.isOffChainArtwork(art)).length;
         
         if (activeRegistrationFilter === "all") {
           console.log(`🔍 Recommendations breakdown (all filter): ${onChainCount} on-chain, ${offChainCount} off-chain artworks`);
         } else {
-          console.log(`🔍 Checking ${uniqueRecommended.length} recommendations for registration filter: ${activeRegistrationFilter}`);
+          console.log(`🔍 Checking ${validRecommended.length} recommendations for registration filter: ${activeRegistrationFilter}`);
           console.log(`   Breakdown: ${onChainCount} on-chain, ${offChainCount} off-chain`);
         }
       }
       
-      setRecommendedArtworks(uniqueRecommended);
-      setHasRecommendations(uniqueRecommended.length > 0);
-      return uniqueRecommended;
+      setRecommendedArtworksWithRef(validRecommended);
+      setHasRecommendations(validRecommended.length > 0);
+      return validRecommended;
     } catch (error) {
       console.error("❌ Failed to fetch recommendations:", error);
       console.error("Recommendation error details:", {
@@ -470,34 +825,57 @@ const Explorer = () => {
         console.warn('⚠️ Recommendations unavailable, continuing without them');
       }
       
-      setRecommendedArtworks([]);
+      setRecommendedArtworksWithRef([]);
       setHasRecommendations(false);
       return [];
+      }
+    })();
+    
+    // Track the in-flight request
+    inFlightRequests.current.set(requestKey, requestPromise);
+    
+    try {
+      const result = await requestPromise;
+      return result;
+    } finally {
+      // Clean up in-flight request
+      inFlightRequests.current.delete(requestKey);
     }
-  };
+  }, [effectiveUserId, activeRegistrationFilter]);
 
-  // Merge recommendations with all artworks (recommended first, no duplicates) - OPTIMIZED
-  const mergeArtworks = (recommended, all) => {
-    // ✅ Filter out artworks that are not for sale
-    const recommendedForSale = recommended.filter(art => art && art.is_for_sale !== false);
-    const allForSale = all.filter(art => art && art.is_for_sale !== false);
+  // ✅ SIMPLE: Reorder - recommendations first on page 1, exclude from page 2+
+  const reorderArtworks = useCallback((recommended, all, page = 1, maxItems = 10) => {
+    const recommendedIds = new Set(recommended.map(art => (art._id || art.id)?.toString()).filter(Boolean));
     
-    // Create a Set of recommended artwork IDs for fast lookup
-    const recommendedIds = new Set();
-    recommendedForSale.forEach(art => {
-      const id = art._id || art.id;
-      if (id) recommendedIds.add(id.toString());
+    const recommendedList = [];
+    const otherList = [];
+    
+    all.forEach(art => {
+      const id = (art._id || art.id)?.toString();
+      if (id && recommendedIds.has(id)) {
+        recommendedList.push(art);
+      } else {
+        otherList.push(art);
+      }
     });
     
-    // Filter out recommended artworks from all artworks
-    const remainingArtworks = allForSale.filter(art => {
-      const artId = art._id || art.id;
-      return !artId || !recommendedIds.has(artId.toString());
-    });
+    // Page 1: Show all recommendations first, then regular artworks
+    if (page === 1) {
+      const remainingSlots = Math.max(0, maxItems - recommendedList.length);
+      const regularToShow = otherList.slice(0, remainingSlots);
+      return [...recommendedList, ...regularToShow];
+    }
     
-    // Merge: recommended first, then remaining
-    return [...recommendedForSale, ...remainingArtworks];
-  };
+    // Page 2+: Skip all recommendations, only show regular artworks
+    // Calculate how many regular artworks were shown on page 1
+    const recommendedCount = recommendedList.length;
+    const shownOnPage1 = recommendedCount + Math.max(0, maxItems - recommendedCount);
+    const regularShownOnPage1 = shownOnPage1 - recommendedCount;
+    
+    // Start from regular artworks that weren't shown on page 1
+    const start = regularShownOnPage1 + (page - 2) * maxItems;
+    return otherList.slice(start, start + maxItems);
+  }, []);
 
   // Perform semantic search
   const performSearch = async (query) => {
@@ -505,15 +883,16 @@ const Explorer = () => {
       // Reset to unified view
       setViewMode("unified");
       // ✅ Re-fetch artworks with current registration filter when resetting from search
-      const artworks = await fetchAllArtworks();
-      const merged = mergeArtworks(recommendedArtworks, artworks);
-      applyFiltersToArtworks(merged);
+      const artworks = await fetchAllArtworks(1, false);
+      updatePage(1); // ✅ FIXED: Use helper to keep ref in sync
+      const reordered = reorderArtworks(recommendedArtworks, artworks, 1, itemsPerPage);
+      applyFiltersToArtworks(reordered);
       return;
     }
 
     setIsSearching(true);
     try {
-      const response = await recommendationAPI.searchArtworks(query, 20);
+      const response = await recommendationAPI.searchArtworks(query, 10); // ✅ Reduced to 10 for faster search
       const searchResults = response.results || [];
       
       // ✅ Filter out artworks that are not for sale (is_for_sale = false)
@@ -571,18 +950,30 @@ const Explorer = () => {
     }
   };
 
-  // Apply filters to artworks with duplicate protection - OPTIMIZED
-  const applyFiltersToArtworks = (artworks) => {
+  // ✅ OPTIMIZED: useCallback for filter function
+  // ✅ FIXED: Accept optional page parameter and skipRecommendedFilter flag to avoid double filtering
+  const applyFiltersToArtworks = useCallback((artworks, explicitPage = null, skipRecommendedFilter = false) => {
+    console.log('🔍 applyFiltersToArtworks called with:', {
+      inputArtworks: artworks?.length,
+      explicitPage,
+      currentPage,
+      skipRecommendedFilter
+    });
+    
     if (!artworks || artworks.length === 0) {
       setDisplayedArtworks([]);
       return;
     }
 
+    // ✅ Use explicit page if provided, otherwise use currentPage from state
+    const pageToUse = explicitPage !== null ? explicitPage : currentPage;
     let results = artworks;
+
+    console.log('📊 Starting filter with:', results.length, 'artworks');
 
     // ✅ Filter out artworks that are not for sale
     results = results.filter(artwork => artwork && artwork.is_for_sale !== false);
-
+    console.log('📊 After is_for_sale filter:', results.length);
     // Remove duplicates by ID (optimized with Map for O(n) instead of O(n²))
     const seenIds = new Map();
     const uniqueResults = [];
@@ -599,17 +990,16 @@ const Explorer = () => {
     }
     
     results = uniqueResults;
+    console.log('📊 After deduplication:', results.length);
 
     // ✅ Registration method filter (On-chain/Off-chain)
     // Filter is already applied in fetchAllArtworks and fetchRecommendations
     // But apply it here as a safety check for merged artworks
-    // IMPORTANT: Always preserve recommendations since they're already filtered by backend
+    // ✅ FIXED: Only preserve recommendations on page 1
     if (activeRegistrationFilter !== "all") {
       const beforeFilter = results.length;
-      const recommendedIds = new Set(recommendedArtworks.map(art => {
-        const id = art._id || art.id;
-        return id ? id.toString() : null;
-      }).filter(id => id !== null));
+      // ✅ OPTIMIZED: Use memoized recommendedIdsSet instead of recalculating
+      const recommendedIds = recommendedIdsSet;
       
       // Separate recommended and non-recommended artworks
       const recommendedArtworksList = [];
@@ -619,16 +1009,21 @@ const Explorer = () => {
         const artworkId = (artwork._id || artwork.id)?.toString();
         const isRecommended = artworkId && recommendedIds.has(artworkId);
         
-        if (isRecommended) {
-          // Always include recommendations (they're already filtered by backend)
+        // ✅ FIXED: Only preserve recommendations on page 1
+        if (isRecommended && pageToUse === 1) {
+          // Only include recommendations on page 1 (they're already filtered by backend)
           recommendedArtworksList.push(artwork);
-          console.log(`✅ Preserving recommended artwork: ${artwork.title || artwork._id}`, {
+          console.log(`✅ Preserving recommended artwork on page 1: ${artwork.title || artwork._id}`, {
             is_on_chain: artwork.is_on_chain,
             registration_method: artwork.registration_method,
             payment_method: artwork.payment_method,
             isOffChain: ArtworkStatus.isOffChainArtwork(artwork),
             isOnChain: ArtworkStatus.isOnChainArtwork(artwork)
           });
+        } else if (isRecommended && pageToUse !== 1) {
+          // ✅ FIXED: Exclude recommended artworks on page 2+
+          console.log(`🚫 Excluding recommended artwork on page ${pageToUse}: ${artwork.title || artwork._id}`);
+          continue; // Skip this artwork
         } else {
           // Filter non-recommended artworks by registration_method
           let shouldInclude = true;
@@ -654,13 +1049,27 @@ const Explorer = () => {
         }
       }
       
-      // Merge: recommended first, then filtered others
-      results = [...recommendedArtworksList, ...otherArtworks];
+      // Merge: recommended first (only on page 1), then filtered others
+      results = pageToUse === 1 
+        ? [...recommendedArtworksList, ...otherArtworks]
+        : otherArtworks; // ✅ FIXED: No recommendations on page 2+
       
       const afterFilter = results.length;
       if (beforeFilter !== afterFilter) {
         console.log(`🔍 Registration filter "${activeRegistrationFilter}": ${beforeFilter} → ${afterFilter} artworks (${recommendedArtworksList.length} recommended preserved)`);
       }
+      
+      // Log recommended artworks count
+      console.log(`📊 Recommended artworks in results: ${recommendedArtworksList.length} out of ${recommendedIdsSet.size} total recommendations`);
+    } else {
+      // ✅ NO FILTERING: reorderArtworks already handles excluding recommendations on page 2+
+      // We're only reordering, not excluding - so don't filter here
+      // Log recommended artworks count when no filter is applied
+      const recommendedCount = results.filter(artwork => {
+        const artworkId = (artwork._id || artwork.id)?.toString();
+        return artworkId && recommendedIdsSet.has(artworkId);
+      }).length;
+      console.log(`📊 Recommended artworks in results (no filter): ${recommendedCount} out of ${recommendedIdsSet.size} total recommendations`);
     }
 
     if (filters.licensed !== "all") {
@@ -686,9 +1095,9 @@ const Explorer = () => {
         }
       });
     }
-
+    console.log('✅ Setting displayedArtworks:', results.length);
     setDisplayedArtworks(results);
-  };
+  }, [activeRegistrationFilter, filters, recommendedArtworks, recommendedIdsSet, currentPage]);
 
   // Handle search input with debounce
   useEffect(() => {
@@ -699,9 +1108,10 @@ const Explorer = () => {
         // Reset to unified view
         setViewMode("unified");
         // ✅ Re-fetch artworks with current registration filter when resetting from search
-        fetchAllArtworks().then((artworks) => {
-          const merged = mergeArtworks(recommendedArtworks, artworks);
-          applyFiltersToArtworks(merged);
+        fetchAllArtworks(1, false).then((artworks) => {
+          updatePage(1); // ✅ FIXED: Use helper to keep ref in sync
+          const reordered = reorderArtworks(recommendedArtworks, artworks, 1, itemsPerPage);
+          applyFiltersToArtworks(reordered);
         });
       }
     }, 500);
@@ -709,90 +1119,383 @@ const Explorer = () => {
     return () => clearTimeout(delayDebounceFn);
   }, [searchTerm]);
 
-  // Initial load - optimized for speed
+  // Initial load - OPTIMIZED for maximum speed with progressive loading + caching
   useEffect(() => {
+    // ✅ FIXED: Track mount time for deduplication
+    window.explorerMountTime = Date.now();
+    
     let isMounted = true;
+    let backgroundLoadInProgress = false;
     
     const initializeExplorer = async () => {
       if (!isMounted) return;
       setIsLoading(true);
       
       try {
-        // ✅ OPTIMIZATION: Fetch artworks FIRST (critical), counts can wait
-        // Don't wait for counts - show artworks immediately
-        const artworksPromise = fetchAllArtworks();
-        const countsPromise = fetchArtworkCounts(); // Fire and forget
+        const filterKey = activeRegistrationFilter;
         
-        // Wait only for artworks
-        const artworksData = await artworksPromise;
+        // ✅ OPTIMIZATION STEP 1: Check cache first (instant if available)
+        // ✅ OPTIMIZATION STEP 1: Check cache first (instant if available)
+// ✅ OPTIMIZATION STEP 1: Check cache first (instant if available)
+if (ENABLE_CACHING) {
+  const cacheKey = getCacheKey(filterKey);
+  const cachedItem = localStorage.getItem(cacheKey);
+  
+  if (cachedItem) {
+    try {
+      // ✅ FIXED: Parse cache to get both data and timestamp
+      const { data: cachedArtworks, timestamp } = JSON.parse(cachedItem);
+      const cacheAge = Date.now() - timestamp;
+      
+      // Check if cache is still valid (within CACHE_DURATION)
+      if (cacheAge < CACHE_DURATION && cachedArtworks && cachedArtworks.length > 0) {
+        console.log(`⚡ Using cached data: ${cachedArtworks.length} artworks (${Math.round(cacheAge / 1000)}s old)`);
+        setAllArtworksWithRef(cachedArtworks);
+        
+        // ✅ Calculate and set totalPages from cached data
+        const calculatedPages = Math.ceil(cachedArtworks.length / itemsPerPage);
+        setTotalPages(calculatedPages);
+        setArtworkCounts({
+          total: cachedArtworks.length,
+          on_chain: cachedArtworks.filter(a => ArtworkStatus.isOnChainArtwork(a)).length,
+          off_chain: cachedArtworks.filter(a => ArtworkStatus.isOffChainArtwork(a)).length,
+          crypto: cachedArtworks.filter(a => ArtworkStatus.isOnChainArtwork(a)).length,
+          paypal: cachedArtworks.filter(a => ArtworkStatus.isOffChainArtwork(a)).length
+        });
+        console.log(`📊 Artwork counts set from cache: ${cachedArtworks.length} total`);
+        
+        setIsLoading(false);
+        updatePage(1);
+        
+        const reordered = reorderArtworks([], cachedArtworks, 1, itemsPerPage);
+        applyFiltersToArtworks(reordered, 1);
+
+
+        console.log('=== CACHE LOAD COMPLETE ===');
+        console.log('  allArtworks set:', cachedArtworks.length);
+        console.log('  totalPages set:', calculatedPages);
+        console.log('  Filters applied for page 1');
+        isInitialMount.current = false;
+        
+        // ✅ SMART: Only fetch counts in background if cache is older than 2 minutes
+        const twoMinutes = 2 * 60 * 1000;
+        if (cacheAge > twoMinutes) {
+          console.log(`📊 Cache is ${Math.round(cacheAge / 1000)}s old, fetching fresh counts in background...`);
+          fetchArtworkCounts().catch(() => {});
+        } else {
+          console.log(`✅ Cache is fresh (${Math.round(cacheAge / 1000)}s old), skipping background fetch`);
+        }
+        
+        // Still fetch recommendations in background
+        if (effectiveUserId && isMounted) {
+          fetchRecommendations(effectiveUserId).then(recommended => {
+            if (!isMounted || currentPageRef.current !== 1) return;
+            if (recommended.length > 0) {
+              const reordered = reorderArtworks(recommended, cachedArtworks, 1, itemsPerPage);
+              applyFiltersToArtworks(reordered, 1);
+            }
+          }).catch(() => {});
+        }
+        
+        return; // Exit early - cached data shown
+      } else {
+        // Cache expired, remove it
+        console.log(`🗑️ Cache expired (${Math.round(cacheAge / 1000)}s old), removing...`);
+        localStorage.removeItem(cacheKey);
+      }
+    } catch (error) {
+      console.error('❌ Error parsing cache:', error);
+      // Continue to normal fetch if cache parsing fails
+      localStorage.removeItem(cacheKey);
+    }
+  }
+}
+        // ✅ OPTIMIZATION STEP 2: Progressive loading - Fast first page (1-2 seconds)
+        if (ENABLE_PROGRESSIVE_LOADING) {
+          console.log('🚀 Progressive load: Fetching first page only...');
+          const firstPageArtworks = await fetchAllArtworks(1, false);
+          
+          if (!isMounted) return;
+          
+          if (firstPageArtworks && firstPageArtworks.length > 0) {
+            console.log(`✅ Fast load complete: ${firstPageArtworks.length} artworks`);
+            
+            // Show first page immediately
+            setAllArtworksWithRef(firstPageArtworks);
+            setIsLoading(false);
+            updatePage(1);
+            
+            const reordered = reorderArtworks([], firstPageArtworks, 1, itemsPerPage);
+            applyFiltersToArtworks(reordered, 1);
+            isInitialMount.current = false;
+            
+            // Fetch recommendations in parallel with background load
+            if (effectiveUserId && isMounted) {
+              fetchRecommendations(effectiveUserId).then(recommended => {
+                if (!isMounted || currentPageRef.current !== 1) return;
+                if (recommended.length > 0) {
+                  // Use current allArtworks state (might be full dataset by now)
+                  const currentArtworks = allArtworks.length > firstPageArtworks.length 
+                    ? allArtworks 
+                    : firstPageArtworks;
+                  const reordered = reorderArtworks(recommended, currentArtworks, 1, itemsPerPage);
+                  applyFiltersToArtworks(reordered, 1);
+                }
+              }).catch(() => {});
+            }
+            
+            // ✅ OPTIMIZATION STEP 3: Background load remaining artworks (non-blocking)
+            if (!backgroundLoadInProgress && isMounted) {
+              backgroundLoadInProgress = true;
+              console.log('🔄 Background load: Fetching all artworks...');
+              
+              fetchAllArtworksComplete().then(allArtworksData => {
+                if (!isMounted) return;
+                
+                if (allArtworksData && allArtworksData.length > 0) {
+                  console.log(`✅ Background load complete: ${allArtworksData.length} total artworks`);
+                  
+                  // Update with full dataset
+                  setAllArtworksWithRef(allArtworksData);
+                  
+                  // Cache the full dataset
+                  setCachedData(filterKey, allArtworksData);
+                  
+                  // Re-apply filters if still on page 1
+                  if (currentPageRef.current === 1) {
+                    const reordered = reorderArtworks(
+                      recommendedArtworks,
+                      allArtworksData,
+                      1,
+                      itemsPerPage
+                    );
+                    applyFiltersToArtworks(reordered, 1);
+                  }
+                }
+                backgroundLoadInProgress = false;
+              }).catch(error => {
+                console.error('❌ Background load failed:', error);
+                backgroundLoadInProgress = false;
+              });
+            }
+          } else {
+            // ✅ FIX: Fallback if first page fetch fails - try full fetch
+            console.warn('⚠️ First page fetch returned no data, trying full fetch...');
+        const allArtworksData = await fetchAllArtworksComplete();
         
         if (!isMounted) return;
         
-        // ✅ Show artworks IMMEDIATELY - don't wait for anything else
-        if (artworksData.length > 0) {
-          // Simple merge without recommendations for now
-          const merged = mergeArtworks([], artworksData);
-          applyFiltersToArtworks(merged);
-        }
-        
-        setIsLoading(false); // ✅ Show artworks immediately
-        
-        // Handle counts in background (non-blocking)
-        countsPromise.catch(() => {
-          // Silently fail - counts are not critical
-        });
-        
-        // ✅ Load recommendations in background (non-blocking)
-        const effectiveUserId = getEffectiveUserId();
-        if (effectiveUserId && isMounted) {
-          // Don't await - let it run in background
-          fetchRecommendations(effectiveUserId).then(recommended => {
-            if (!isMounted) return;
-            if (recommended.length > 0) {
-              // Re-merge with recommendations now that they're loaded
-              const merged = mergeArtworks(recommended, artworksData.length > 0 ? artworksData : allArtworks);
-              applyFiltersToArtworks(merged);
+            if (allArtworksData && allArtworksData.length > 0) {
+              console.log(`✅ Fallback load complete: ${allArtworksData.length} artworks`);
+          setAllArtworksWithRef(allArtworksData);
+              setCachedData(filterKey, allArtworksData);
+              setIsLoading(false);
+              updatePage(1);
+          
+          const reordered = reorderArtworks([], allArtworksData, 1, itemsPerPage);
+              applyFiltersToArtworks(reordered, 1);
+              isInitialMount.current = false;
+              
+              // Load recommendations
+              if (effectiveUserId && isMounted) {
+                fetchRecommendations(effectiveUserId).then(recommended => {
+                  if (!isMounted || currentPageRef.current !== 1) return;
+                  if (recommended.length > 0) {
+                    const reordered = reorderArtworks(recommended, allArtworksData, 1, itemsPerPage);
+                    applyFiltersToArtworks(reordered, 1);
+                  }
+                }).catch(() => {});
+              }
+            } else {
+              // Absolutely no data available
+              throw new Error('No artworks available from API');
             }
-          }).catch(() => {
-            // Silently fail - recommendations are not critical
-          });
+          }
+        } else {
+          // Fallback if first page fetch fails - try full fetch
+          console.warn('⚠️ First page fetch failed, trying full fetch...');
+          const allArtworksData = await fetchAllArtworksComplete();
+          
+          if (!isMounted) return;
+          
+          if (allArtworksData && allArtworksData.length > 0) {
+            console.log(`✅ Fallback load complete: ${allArtworksData.length} artworks`);
+            setAllArtworksWithRef(allArtworksData);
+            setCachedData(filterKey, allArtworksData);
+            setIsLoading(false);
+            updatePage(1);
+            
+            const reordered = reorderArtworks([], allArtworksData, 1, itemsPerPage);
+            applyFiltersToArtworks(reordered, 1);
+            isInitialMount.current = false;
+            
+            // Load recommendations
+        if (effectiveUserId && isMounted) {
+          fetchRecommendations(effectiveUserId).then(recommended => {
+                if (!isMounted || currentPageRef.current !== 1) return;
+                if (recommended.length > 0) {
+              const reordered = reorderArtworks(recommended, allArtworksData, 1, itemsPerPage);
+                  applyFiltersToArtworks(reordered, 1);
+                }
+              }).catch(() => {});
+            }
+          } else {
+            // Absolutely no data - show error
+            throw new Error('No artworks available');
+          }
         }
         
       } catch (error) {
+        console.error('❌ Explorer initialization error:', error);
         if (isMounted) {
           setIsLoading(false);
+          isInitialMount.current = false;
+          
+          // ✅ FIX: Clear potentially stale data on error
+          setAllArtworksWithRef([]);
+          setDisplayedArtworks([]);
+          setRecommendedArtworksWithRef([]);
+          
+          // Clear cache if there's an error loading
+          console.log('🗑️ Clearing cache due to initialization error');
+          clearCache();
+          
+          toast.error('Failed to load artworks. Please refresh the page.');
         }
       }
     };
 
     initializeExplorer();
     
-    // Mark initial mount as complete after initialization
-    const timeoutId = setTimeout(() => {
-      isInitialMount.current = false;
-    }, 500);
-    
     return () => {
       isMounted = false;
-      clearTimeout(timeoutId);
+      backgroundLoadInProgress = false;
+      // ✅ OPTIMIZATION: Cancel all in-flight requests on unmount
+      abortControllers.current.forEach(controller => controller.abort());
+      abortControllers.current.clear();
+      inFlightRequests.current.clear();
     };
-  }, [user?.id, isAuthenticated, account]);
+  }, [user?.id, isAuthenticated, account, activeRegistrationFilter]); // ✅ Added activeRegistrationFilter for cache key
+
+// ✅ FIX: Clear stale cache ONLY when user actually changes
+useEffect(() => {
+  const currentUserId = user?.id?.toString();
+  
+  // ✅ IMPORTANT: Initialize on first mount
+  if (window.lastExplorerUserId === undefined) {
+    console.log('🎬 First auth check, initializing:', currentUserId || 'guest');
+    window.lastExplorerUserId = currentUserId;
+    return; // Don't do anything on first mount
+  }
+  
+  const lastUserId = window.lastExplorerUserId;
+  
+  // ✅ Check if user actually changed
+  if (currentUserId === lastUserId) {
+    console.log('✅ Same user, no cache cleanup needed');
+    return; // Same user, do nothing
+  }
+  
+  // User changed!
+  console.log('👤 User changed! Cleanup starting...');
+  console.log(`   From: ${lastUserId || 'guest'} → To: ${currentUserId || 'guest'}`);
+  
+  // Scenario 1: Different user logged in (User A → User B)
+  if (currentUserId && lastUserId && currentUserId !== lastUserId) {
+    console.log('🔄 Different user - clearing old user cache');
+    Object.keys(localStorage)
+      .filter(key => {
+        if (!key.startsWith(CACHE_KEY_PREFIX)) return false;
+        const parts = key.split('_');
+        const keyUserId = parts[parts.length - 1];
+        return keyUserId === lastUserId; // Only clear LAST user's cache
+      })
+      .forEach(key => {
+        console.log(`🗑️ Removing old user cache: ${key}`);
+        localStorage.removeItem(key);
+      });
+  }
+  
+  // Scenario 2: User logged out (User → Guest)
+  else if (!currentUserId && lastUserId) {
+    console.log('👋 User logged out - clearing user caches');
+    Object.keys(localStorage)
+      .filter(key => key.startsWith(CACHE_KEY_PREFIX) && !key.endsWith('_guest'))
+      .forEach(key => {
+        console.log(`🗑️ Removing user cache: ${key}`);
+        localStorage.removeItem(key);
+      });
+  }
+  
+  // Scenario 3: User logged in (Guest → User)
+  else if (currentUserId && !lastUserId) {
+    console.log('🔐 User logged in - clearing guest cache');
+    Object.keys(localStorage)
+      .filter(key => key.startsWith(CACHE_KEY_PREFIX) && key.endsWith('_guest'))
+      .forEach(key => {
+        console.log(`🗑️ Removing guest cache: ${key}`);
+        localStorage.removeItem(key);
+      });
+  }
+  
+  // Update last user ID
+  window.lastExplorerUserId = currentUserId;
+  console.log('✅ Cleanup complete, updated lastUserId to:', currentUserId);
+  
+}, [user?.id, CACHE_KEY_PREFIX]);
+
+  // ✅ FIX: Force refetch if no artworks loaded after mount
+  useEffect(() => {
+    // Wait a bit for initial load to complete
+    const timer = setTimeout(() => {
+      if (allArtworks.length === 0 && !isLoading) {
+        console.warn('⚠️ No artworks loaded 3 seconds after mount, forcing refetch');
+        console.log('State check:', {
+          isLoading,
+          isInitialMount: isInitialMount.current,
+          allArtworksLength: allArtworks.length,
+          displayedArtworksLength: displayedArtworks.length
+        });
+        
+        // Clear cache and force reload
+        clearCache();
+        setRetryCount(prev => prev + 1);
+        
+        // Manually trigger initialization
+        setIsLoading(true);
+        isInitialMount.current = true;
+      }
+    }, 3000); // 3 second timeout
+    
+    return () => clearTimeout(timer);
+  }, []); // Run only once on mount
 
   // Retry recommendations if needed
   useEffect(() => {
+      // ✅ FIXED: Don't run immediately on mount
+  if (isInitialMount.current) {
+    return;
+  }
     const retryRecommendations = async () => {
-      if (isAuthenticated && user?.id && allArtworks.length > 0 && 
+      // ✅ FIXED: Use ref to avoid stale closure
+      const currentArtworks = allArtworksRef.current;
+      
+      if (isAuthenticated && user?.id && currentArtworks.length > 0 && 
           !hasRecommendations && recommendationAttempts < 3) {
         
         console.log('🔄 Retrying recommendations... Attempt:', recommendationAttempts + 1);
         setRecommendationAttempts(prev => prev + 1);
         
-        const effectiveUserId = getEffectiveUserId();
         if (effectiveUserId) {
           const recommended = await fetchRecommendations(effectiveUserId);
           if (recommended.length > 0) {
-            const merged = mergeArtworks(recommended, allArtworks);
-            applyFiltersToArtworks(merged);
+            // ✅ FIXED: Only apply if user is still on page 1
+            if (currentPageRef.current === 1) {
+              const reordered = reorderArtworks(recommended, allArtworksRef.current, 1, itemsPerPage);
+              applyFiltersToArtworks(reordered, 1); // ✅ Explicit page parameter
+            } else {
+              console.log('⏭️ User navigated away from page 1, skipping recommendation merge');
+            }
           }
         }
         
@@ -801,11 +1504,17 @@ const Explorer = () => {
       }
     };
 
+    // Add delay before retry
+    const timer = setTimeout(() => {
     retryRecommendations();
-  }, [user?.id, isAuthenticated, allArtworks.length, hasRecommendations]);
+    }, 2000); // 2 second delay
+    
+    return () => clearTimeout(timer);
+  }, [user?.id, isAuthenticated, hasRecommendations]);
 
   // ✅ Re-fetch counts, artworks, and recommendations when registration filter changes
   useEffect(() => {
+    const timer = setTimeout(() => {
     // Skip on initial mount (handled by initial load useEffect)
     if (isInitialMount.current) {
       console.log('⏭️ Skipping filter change on initial mount');
@@ -818,128 +1527,271 @@ const Explorer = () => {
       return;
     }
     
+    // ✅ FIXED: Don't run if we just mounted (within 1 second)
+    const timeSinceMount = Date.now() - (window.explorerMountTime || 0);
+    if (timeSinceMount < 1000) {
+      console.log('⏭️ Just mounted, skipping filter effect');
+      return;
+    }
+    
+    // ✅ OPTIMIZATION: Prevent concurrent filter changes
+    const filterKey = `filter-${activeRegistrationFilter}-${viewMode}`;
+    if (inFlightRequests.current.has(filterKey)) {
+      console.log(`⏭️ Filter change already in progress: ${filterKey}`);
+      return;
+    }
+    
     const refetchData = async () => {
+      // Mark filter change as in progress
+      inFlightRequests.current.set(filterKey, Promise.resolve());
+      
       try {
         // ✅ Always re-fetch counts when filter changes to ensure accuracy
         console.log('🔄 Registration filter changed to:', activeRegistrationFilter);
         
-        // ✅ OPTIMIZATION: Fetch counts and artworks in parallel
-        const [artworksResult, countsResult] = await Promise.allSettled([
-          fetchAllArtworks(),
-          fetchArtworkCounts()
-        ]);
+        // ✅ OPTIMIZATION: Check cache first for new filter
+        if (ENABLE_CACHING) {
+          const cachedData = getCachedData(activeRegistrationFilter);
+          if (cachedData && cachedData.length > 0) {
+            console.log(`⚡ Using cached data for filter: ${activeRegistrationFilter}`);
+            setAllArtworksWithRef(cachedData);
+            
+            // ✅ FIX: Calculate totalPages here too
+            const calculatedPages = Math.ceil(cachedData.length / itemsPerPage);
+            setTotalPages(calculatedPages);
+            
+            updatePage(1);
+            
+            if (viewMode === "unified") {
+              const reordered = reorderArtworks([], cachedData, 1, itemsPerPage);
+              applyFiltersToArtworks(reordered, 1);
+              
+              if (isAuthenticated && effectiveUserId) {
+                fetchRecommendations(effectiveUserId).then(recommended => {
+                  if (recommended.length > 0 && currentPageRef.current === 1) {
+                    const reorderedWithRecs = reorderArtworks(recommended, cachedData, 1, itemsPerPage);
+                    applyFiltersToArtworks(reorderedWithRecs, 1);
+                  }
+                }).catch(() => {});
+              }
+            }
+            
+          inFlightRequests.current.delete(filterKey);
+          return;
+        }
+        }
         
-        let artworks = [];
-        if (artworksResult.status === 'fulfilled') {
-          artworks = artworksResult.value;
-          console.log(`📚 Re-fetched ${artworks.length} artworks with registration filter: ${activeRegistrationFilter}`);
-        } else {
-          console.error('❌ Failed to fetch artworks:', artworksResult.reason);
-          toast.error('Failed to update filter');
+        // ✅ FIXED: Simplified - only fetch counts and ALL artworks (no duplicate fetching)
+        await fetchArtworkCounts();
+        
+        console.log('🔄 Fetching all artworks for new filter...');
+        const allArtworksData = await fetchAllArtworksComplete();
+        
+        if (allArtworksData.length === 0) {
+          console.warn('⚠️ No artworks returned for filter');
+          setAllArtworksWithRef([]);
+          setDisplayedArtworks([]);
+          inFlightRequests.current.delete(filterKey);
           return;
         }
         
-        if (countsResult.status === 'rejected') {
-          console.warn('⚠️ Failed to fetch counts:', countsResult.reason);
-        }
+        console.log(`📚 Fetched ${allArtworksData.length} artworks with registration filter: ${activeRegistrationFilter}`);
         
-        // ✅ Update allArtworks state immediately to prevent stale data
-        setAllArtworks(artworks);
+        // ✅ OPTIMIZATION: Cache the fetched data
+        setCachedData(activeRegistrationFilter, allArtworksData);
+        
+        // ✅ Update allArtworks state with all fetched artworks
+        setAllArtworksWithRef(allArtworksData);
+        updatePage(1); // ✅ FIXED: Reset to page 1 when filter changes (keep ref in sync)
         
         if (viewMode === "unified") {
-          if (isAuthenticated) {
-            const effectiveUserId = getEffectiveUserId();
-            if (effectiveUserId) {
-              console.log('🔄 Re-fetching recommendations for new filter...');
-              // ✅ Show artworks immediately, load recommendations in background
-              const merged = mergeArtworks([], artworks); // Show artworks first
-              applyFiltersToArtworks(merged);
-              
-              // Load recommendations in background
-              fetchRecommendations(effectiveUserId).then(recommended => {
-                if (recommended.length > 0) {
-                  const mergedWithRecs = mergeArtworks(recommended, artworks);
-                  applyFiltersToArtworks(mergedWithRecs);
-                }
-              }).catch(error => {
-                console.warn('⚠️ Recommendations failed:', error);
-              });
-            } else {
-              // If no user, just re-apply filters to existing artworks
-              const merged = mergeArtworks(recommendedArtworks, artworks);
-              applyFiltersToArtworks(merged);
-            }
+          if (isAuthenticated && effectiveUserId) {
+            console.log('🔄 Re-fetching recommendations for new filter...');
+            // ✅ Show artworks immediately, load recommendations in background
+            // ✅ Reorder: ALL artworks, recommendations first (NO EXCLUSIONS)
+            const reordered = reorderArtworks([], allArtworksData, 1, itemsPerPage);
+            applyFiltersToArtworks(reordered, 1);
+            
+            // Load recommendations in background (only for page 1)
+            fetchRecommendations(effectiveUserId).then(recommended => {
+              if (recommended.length > 0 && currentPageRef.current === 1) {
+                // ✅ Reorder: ALL recommendations first, then ALL other artworks (NO EXCLUSIONS)
+                const reorderedWithRecs = reorderArtworks(recommended, allArtworksData, 1, itemsPerPage);
+                applyFiltersToArtworks(reorderedWithRecs, 1);
+              }
+            }).catch(error => {
+              console.warn('⚠️ Recommendations failed:', error);
+            });
           } else {
-            // If not authenticated, just re-apply filters
-            const merged = mergeArtworks(recommendedArtworks, artworks);
-            applyFiltersToArtworks(merged);
+            // If no user or not authenticated, just re-apply filters
+            // ✅ Reorder: ALL artworks, recommendations first (if any), then all others (NO EXCLUSIONS)
+            const reordered = reorderArtworks(recommendedArtworks, allArtworksData, 1, itemsPerPage);
+            applyFiltersToArtworks(reordered, 1);
           }
         }
       } catch (error) {
         console.error('❌ Error refetching data for filter change:', error);
         toast.error('Failed to update filter');
+      } finally {
+        // Remove from in-flight after completion
+        inFlightRequests.current.delete(filterKey);
       }
     };
     
     refetchData();
-  }, [activeRegistrationFilter, viewMode, isAuthenticated]);
+  }, 100); // 100ms delay
+  return () => clearTimeout(timer);
+}, [activeRegistrationFilter, viewMode]); // ✅ FIXED: Removed function dependencies
 
   // Apply filters when filters (licensed/royalty) change
   // Note: This doesn't re-fetch artworks, just re-applies the filter logic
+  // ✅ IMPORTANT: Only runs when filters change, NOT when page/displayedArtworks change
+  // Pagination is handled by goToPage function
   useEffect(() => {
+    // Skip if no artworks loaded yet
+    if (allArtworks.length === 0) return;
+    
     if (viewMode === "unified") {
-      // ✅ Use current allArtworks state (should already be filtered by activeRegistrationFilter)
-      const merged = mergeArtworks(recommendedArtworks, allArtworks);
-      applyFiltersToArtworks(merged);
-    } else if (viewMode === "search") {
+      const reordered = reorderArtworks(recommendedArtworks, allArtworks, currentPage, itemsPerPage);
+      applyFiltersToArtworks(reordered, currentPage);
+    } else if (viewMode === "search" && displayedArtworks.length > 0) {
       // Reapply filters to current displayed artworks
       applyFiltersToArtworks(displayedArtworks);
     }
-  }, [filters]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filters]); // ✅ FIXED: Only trigger on filter changes to prevent infinite loops
 
   const resetFilters = () => {
     setSearchTerm("");
     setFilters({ licensed: "all", royalty: "all" });
     setViewMode("unified");
-    const merged = mergeArtworks(recommendedArtworks, allArtworks);
-    applyFiltersToArtworks(merged);
+    // ✅ Always pass full recommendedArtworks - function handles page logic internally
+    const reordered = reorderArtworks(recommendedArtworks, allArtworks, currentPage, itemsPerPage);
+    applyFiltersToArtworks(reordered, currentPage);
   };
 
-  // Track artwork view when user clicks on artwork
-  const handleArtworkClick = async (artworkId) => {
-    const effectiveUserId = getEffectiveUserId();
+  // ✅ OPTIMIZED: useCallback for click handler
+  const handleArtworkClick = useCallback(async (artworkId) => {
     if (effectiveUserId) {
-      await recommendationAPI.trackArtworkView(artworkId);
+      // Don't await - fire and forget for better performance
+      recommendationAPI.trackArtworkView(artworkId).catch(() => {
+        // Silently fail - tracking is not critical
+      });
     }
-  };
-
-  // Check if an artwork is recommended
-  const isRecommended = (artworkId) => {
-    if (!artworkId) return false;
+  }, [effectiveUserId]);
+  
+  // ✅ OPTIMIZED: Navigate to specific page
+  // ✅ FIXED: Fetch additional artworks if filtering removes recommended ones
+  const goToPage = useCallback(async (page) => {
+    if (isLoadingMore || page < 1 || page > totalPages || page === currentPage || viewMode !== "unified") {
+      return;
+    }
     
-    const artworkIdStr = artworkId.toString();
-    const recommended = recommendedArtworks.some(art => {
-      const artId = art._id || art.id;
-      return artId ? artId.toString() === artworkIdStr : false;
-    });
-    
-    return recommended;
-  };
-
-  // Debug: Check for duplicates before rendering
-  useEffect(() => {
-    if (displayedArtworks.length > 0) {
-      const duplicateIds = displayedArtworks
-        .map(a => a._id || a.id)
-        .filter((id, index, self) => self.indexOf(id) !== index && id !== undefined);
+    setIsLoadingMore(true);
+    try {
+      // Scroll to top when changing pages
+      window.scrollTo({ top: 0, behavior: 'smooth' });
       
-      if (duplicateIds.length > 0) {
-        console.warn('🚨 DUPLICATES FOUND IN DISPLAY:', duplicateIds);
+      // ✅ FIXED: Use refs to access latest state
+      const currentArtworks = allArtworksRef.current || allArtworks;
+      const currentRecommended = recommendedArtworksRef.current || recommendedArtworks;
+      
+      // If no artworks, fetch them
+      if (!currentArtworks || currentArtworks.length === 0) {
+        console.log('⚠️ No artworks in state, fetching...');
+        const allArtworksData = await fetchAllArtworksComplete();
+        setAllArtworksWithRef(allArtworksData);
+        
+        updatePage(page);
+        
+        const reordered = reorderArtworks(currentRecommended || [], allArtworksData, page, itemsPerPage);
+        console.log(`📊 Reordered artworks for page ${page}: ${reordered.length} items`);
+        applyFiltersToArtworks(reordered, page, false);
       } else {
-        console.log('✅ No duplicates in displayed artworks');
+        console.log(`📄 Going to page ${page} with ${currentArtworks?.length || 0} total artworks`);
+        
+        updatePage(page);
+        
+        // Reorder with current values
+        const reordered = reorderArtworks(currentRecommended || [], currentArtworks, page, itemsPerPage);
+        console.log(`📊 Reordered artworks for page ${page}: ${reordered.length} items`);
+        applyFiltersToArtworks(reordered, page, false);
       }
+    } catch (error) {
+      console.error('Failed to load page:', error);
+      toast.error('Failed to load page');
+    } finally {
+      setIsLoadingMore(false);
     }
-  }, [displayedArtworks]);
+  }, [
+    isLoadingMore,
+    currentPage,
+    totalPages, 
+    viewMode, 
+    itemsPerPage, 
+    updatePage,
+    reorderArtworks,
+    applyFiltersToArtworks,
+    fetchAllArtworksComplete
+  ]); // ✅ FIXED: Using refs, so allArtworks/recommendedArtworks not needed in deps // ✅ FIXED: Using functional setState to avoid stale closures
+  
+  // ✅ OPTIMIZED: Load more artworks (for infinite scroll - kept for backward compatibility)
+  const loadMoreArtworks = useCallback(async () => {
+    if (isLoadingMore || !hasMore || viewMode !== "unified") return;
+    
+    const nextPage = currentPage + 1;
+    await goToPage(nextPage);
+  }, [isLoadingMore, hasMore, currentPage, viewMode, goToPage]);
+  
+  // ✅ OPTIMIZED: Previous page navigation
+  const goToPreviousPage = useCallback(() => {
+    if (currentPage > 1) {
+      goToPage(currentPage - 1);
+    }
+  }, [currentPage, goToPage]);
+  
+  // ✅ OPTIMIZED: Next page navigation
+  const goToNextPage = useCallback(() => {
+    if (currentPage < totalPages) {
+      goToPage(currentPage + 1);
+    }
+  }, [currentPage, totalPages, goToPage]);
+
+  // ✅ OPTIMIZED: useCallback and useMemo for recommended check
+  // ✅ FIXED: Only show "FOR YOU" badge on page 1
+  const isRecommended = useCallback((artworkId) => {
+    if (!artworkId || currentPage !== 1) return false; // Only show badge on page 1
+    const artworkIdStr = artworkId.toString();
+    return recommendedIdsSet.has(artworkIdStr);
+  }, [recommendedIdsSet, currentPage]);
+
+  // ✅ OPTIMIZED: Intersection Observer for infinite scroll (optional - disabled for page-based navigation)
+  // Note: Commented out to use page-based navigation instead
+  // Uncomment if you want to enable infinite scroll alongside page navigation
+  /*
+  const loadMoreRef = useRef(null);
+  
+  useEffect(() => {
+    if (!loadMoreRef.current || !hasMore || isLoadingMore || viewMode !== "unified") return;
+    
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0].isIntersecting) {
+          loadMoreArtworks();
+        }
+      },
+      { threshold: 0.1 }
+    );
+    
+    observer.observe(loadMoreRef.current);
+    
+    return () => {
+      if (loadMoreRef.current) {
+        observer.unobserve(loadMoreRef.current);
+      }
+    };
+  }, [hasMore, isLoadingMore, viewMode, loadMoreArtworks]);
+  */
 
   return (
     <div className="bg-white min-h-screen">
@@ -985,8 +1837,8 @@ const Explorer = () => {
         </div>
       </div>
 
-      {/* Recommendations Info Banner */}
-      {hasRecommendations && viewMode === "unified" ? (
+      {/* Recommendations Info Banner - Only show on page 1 */}
+      {hasRecommendations && viewMode === "unified" && currentPage === 1 ? (
         <div className="max-w-6xl mx-auto px-6 mt-8 mb-4">
           <div className="p-4 bg-purple-50 rounded-lg border border-purple-200">
             <div className="flex items-center text-purple-800">
@@ -1062,10 +1914,19 @@ const Explorer = () => {
 
       {/* Artwork Grid */}
       <div className="max-w-7xl mx-auto px-6 pb-16">
-        {isLoading ? (
+  {/* ✅ FIXED: Show loading while data is being processed */}
+  {(isLoading || (displayedArtworks.length === 0 && allArtworks.length > 0)) ? (
+    ENABLE_SKELETON_UI ? (
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 mb-8">
+        {[...Array(6)].map((_, i) => (
+          <ArtworkSkeleton key={`skeleton-${i}`} />
+        ))}
+      </div>
+    ) : (
           <div className="flex justify-center p-12">
             <LoadingSpinner size="large" />
           </div>
+    )
         ) : displayedArtworks.length === 0 ? (
           <div className="text-center py-12 bg-white rounded-lg shadow border border-gray-200">
             <FileText className="w-12 h-12 text-gray-400 mx-auto mb-4" />
@@ -1083,18 +1944,160 @@ const Explorer = () => {
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 mb-8">
-            {displayedArtworks.map((artwork) => (
-              <div key={artwork._id || artwork.id} onClick={() => handleArtworkClick(artwork._id || artwork.id)}>
-                <ArtworkCard
-                  artwork={artwork}
-                  currentAccount={account}
-                  isRecommended={isRecommended(artwork._id || artwork.id)}
-                  currentUserId={getEffectiveUserId()}
-                />
+          <>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 mb-8">
+              {displayedArtworks.map((artwork) => {
+                const artworkId = artwork._id || artwork.id;
+                return (
+                  <div key={artworkId} onClick={() => handleArtworkClick(artworkId)}>
+                    <ArtworkCard
+                      artwork={artwork}
+                      currentAccount={account}
+                      isRecommended={isRecommended(artworkId)}
+                      currentUserId={effectiveUserId}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+            
+            {/* ✅ OPTIMIZED: Modern Pagination controls with page numbers */}
+            {viewMode === "unified" && totalPages > 1 && (
+              <div className="flex flex-col items-center mt-12 mb-8 gap-6">
+                {/* Page Navigation Controls - Enhanced Styling */}
+                <div className="flex items-center gap-3 flex-wrap justify-center bg-white rounded-xl shadow-lg border border-gray-200 p-4">
+                  {/* Previous Button */}
+                  <button
+                    onClick={goToPreviousPage}
+                    disabled={currentPage === 1 || isLoadingMore}
+                    className="px-5 py-2.5 bg-gradient-to-r from-gray-50 to-gray-100 border border-gray-300 rounded-lg hover:from-gray-100 hover:to-gray-200 disabled:opacity-40 disabled:cursor-not-allowed transition-all duration-200 flex items-center gap-2 text-sm font-semibold text-gray-700 shadow-sm hover:shadow-md disabled:hover:shadow-sm active:scale-95"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                    <span>Previous</span>
+                  </button>
+                  
+                  {/* Page Numbers */}
+                  <div className="flex items-center gap-2">
+                    {(() => {
+                      const pages = [];
+                      const maxVisiblePages = 7;
+                      let startPage = Math.max(1, currentPage - Math.floor(maxVisiblePages / 2));
+                      let endPage = Math.min(totalPages, startPage + maxVisiblePages - 1);
+                      
+                      // Adjust start if we're near the end
+                      if (endPage - startPage < maxVisiblePages - 1) {
+                        startPage = Math.max(1, endPage - maxVisiblePages + 1);
+                      }
+                      
+                      // First page
+                      if (startPage > 1) {
+                        pages.push(
+                          <button
+                            key={1}
+                            onClick={() => goToPage(1)}
+                            disabled={isLoadingMore}
+                            className="px-4 py-2.5 min-w-[40px] bg-white border-2 border-gray-300 rounded-lg hover:border-purple-400 hover:bg-purple-50 disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 text-sm font-semibold text-gray-700 shadow-sm hover:shadow-md active:scale-95"
+                          >
+                            1
+                          </button>
+                        );
+                        if (startPage > 2) {
+                          pages.push(
+                            <span key="ellipsis-start" className="px-2 text-gray-400 font-semibold">
+                              ...
+                            </span>
+                          );
+                        }
+                      }
+                      
+                      // Page numbers
+                      for (let i = startPage; i <= endPage; i++) {
+                        pages.push(
+                          <button
+                            key={i}
+                            onClick={() => goToPage(i)}
+                            disabled={isLoadingMore}
+                            className={`px-4 py-2.5 min-w-[40px] rounded-lg transition-all duration-200 text-sm font-semibold shadow-sm active:scale-95 ${
+                              i === currentPage
+                                ? 'bg-gradient-to-br from-purple-600 to-purple-700 text-white hover:from-purple-700 hover:to-purple-800 shadow-md ring-2 ring-purple-300 ring-offset-2'
+                                : 'bg-white border-2 border-gray-300 text-gray-700 hover:border-purple-400 hover:bg-purple-50 disabled:opacity-50 disabled:cursor-not-allowed hover:shadow-md'
+                            }`}
+                          >
+                            {i}
+                          </button>
+                        );
+                      }
+                      
+                      // Last page
+                      if (endPage < totalPages) {
+                        if (endPage < totalPages - 1) {
+                          pages.push(
+                            <span key="ellipsis-end" className="px-2 text-gray-400 font-semibold">
+                              ...
+                            </span>
+                          );
+                        }
+                        pages.push(
+                          <button
+                            key={totalPages}
+                            onClick={() => goToPage(totalPages)}
+                            disabled={isLoadingMore}
+                            className="px-4 py-2.5 min-w-[40px] bg-white border-2 border-gray-300 rounded-lg hover:border-purple-400 hover:bg-purple-50 disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 text-sm font-semibold text-gray-700 shadow-sm hover:shadow-md active:scale-95"
+                          >
+                            {totalPages}
+                          </button>
+                        );
+                      }
+                      
+                      return pages;
+                    })()}
+                  </div>
+                  
+                  {/* Next Button */}
+                  <button
+                    onClick={goToNextPage}
+                    disabled={currentPage === totalPages || isLoadingMore}
+                    className="px-5 py-2.5 bg-gradient-to-r from-gray-50 to-gray-100 border border-gray-300 rounded-lg hover:from-gray-100 hover:to-gray-200 disabled:opacity-40 disabled:cursor-not-allowed transition-all duration-200 flex items-center gap-2 text-sm font-semibold text-gray-700 shadow-sm hover:shadow-md disabled:hover:shadow-sm active:scale-95"
+                  >
+                    <span>Next</span>
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+                
+                {/* Pagination Info - Enhanced Styling */}
+                <div className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-purple-50 to-blue-50 rounded-lg border border-purple-200">
+                  <div className="flex items-center gap-2">
+                    <div className="w-2 h-2 bg-purple-500 rounded-full animate-pulse"></div>
+                    <span className="text-sm font-medium text-gray-700">
+                      Page <span className="font-bold text-purple-600">{currentPage}</span> of <span className="font-bold text-purple-600">{totalPages}</span>
+                    </span>
+                  </div>
+                  {artworkCounts.total > 0 && (
+                    <span className="text-xs text-gray-500">
+                      • {displayedArtworks.length} on this page • {artworkCounts.total} total
+                    </span>
+                  )}
+                </div>
+                
+                {/* Loading Indicator - Enhanced */}
+                {/* {isLoadingMore && (
+                  <div className="flex items-center gap-3 px-4 py-2 bg-blue-50 rounded-lg border border-blue-200">
+                    <LoadingSpinner size="small" />
+                    <span className="text-sm font-medium text-blue-700">Loading page {currentPage}...</span>
+                  </div>
+                )} */}
               </div>
-            ))}
-          </div>
+            )}
+            
+            {/* Fallback: Show simple info if only one page or no pagination needed */}
+            {viewMode === "unified" && totalPages <= 1 && (
+              <div className="flex flex-col items-center mt-8 gap-2">
+                <div className="text-sm text-gray-600">
+                  Showing all {displayedArtworks.length} artworks
+                </div>
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>

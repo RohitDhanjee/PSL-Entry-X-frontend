@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { 
   Shield, 
   XCircle, 
@@ -22,12 +22,28 @@ import { UserIdentifier, CurrencyConverter } from "../../../utils/currencyUtils"
 import LoadingSpinner from "../../../components/common/LoadingSpinner";
 import toast from "react-hot-toast";
 
+// Simple in-memory cache with TTL (Time To Live)
+const licensesCache = new Map();
+const CACHE_TTL = 60000; // 60 seconds cache
+
+const getCachedLicenses = (key) => {
+  const cached = licensesCache.get(key);
+  if (cached && Date.now() - cached.timestamp < CACHE_TTL) {
+    return cached.data;
+  }
+  licensesCache.delete(key);
+  return null;
+};
+
+const setCachedLicenses = (key, data) => {
+  licensesCache.set(key, { data, timestamp: Date.now() });
+};
+
 const Licenses = () => {
   const { account, isCorrectNetwork } = useWeb3();
   const { isAuthenticated, isWalletConnected, user } = useAuth();
 
   const [licenses, setLicenses] = useState([]);
-  const [filteredLicenses, setFilteredLicenses] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
@@ -37,11 +53,17 @@ const Licenses = () => {
   const [error, setError] = useState(null);
   const [paymentMethodFilter, setPaymentMethodFilter] = useState("all");
 
-  // Get user identifier for API calls
-  const userIdentifier = UserIdentifier.getUserIdentifier(user);
+  const lastFetchedUserId = useRef(null);
+  const lastFetchedViewType = useRef(null);
+  const isFetchingRef = useRef(false);
 
-  // Add this function to calculate time remaining
-  const calculateTimeRemaining = (endDate) => {
+  // ⚡ OPTIMIZED: Memoize user identifier
+  const userIdentifier = useMemo(() => {
+    return UserIdentifier.getUserIdentifier(user);
+  }, [user?.id, user?._id, user?.user_id, user?.wallet_address, user?.paypal_merchant_id]);
+
+  // ⚡ OPTIMIZED: Memoize calculateTimeRemaining function
+  const calculateTimeRemaining = useCallback((endDate) => {
     if (!endDate) return null;
     
     const end = new Date(endDate);
@@ -55,18 +77,39 @@ const Licenses = () => {
     const totalHours = Math.floor(diffMs / (1000 * 60 * 60));
     
     return { expired: false, days, hours, totalHours };
-  };
+  }, []);
 
-  // Fetch licenses data
-  const fetchLicenses = async () => {
+  // ⚡ OPTIMIZED: Fetch licenses data with caching
+  const fetchLicenses = useCallback(async (forceRefresh = false) => {
+    if (isFetchingRef.current) return;
     if (!isAuthenticated || !userIdentifier) return;
     
+    const cacheKey = `licenses-${userIdentifier}-${viewType}`;
+    
+    // Check cache first (unless forcing refresh)
+    if (!forceRefresh && userIdentifier) {
+      const cached = getCachedLicenses(cacheKey);
+      if (cached) {
+        setLicenses(cached);
+        setIsLoading(false);
+        setIsRefreshing(false);
+        return;
+      }
+    }
+    
+    // Skip if same user ID and viewType and not forcing refresh
+    if (!forceRefresh && userIdentifier === lastFetchedUserId.current && 
+        viewType === lastFetchedViewType.current && licenses.length > 0) {
+      return;
+    }
+    
+    isFetchingRef.current = true;
+    lastFetchedUserId.current = userIdentifier;
+    lastFetchedViewType.current = viewType;
     setIsRefreshing(true);
     setError(null);
     
     try {
-      console.log(`Fetching licenses for ${userIdentifier} as ${viewType}`);
-      
       const response = await licensesAPI.getByUser(userIdentifier, { 
         as_licensee: viewType === "licensee",
         page: 1,
@@ -133,32 +176,38 @@ const Licenses = () => {
         return license;
       });
       
-      console.log(`Setting ${licensesWithStatus.length} valid licenses`);
       setLicenses(licensesWithStatus);
-      setFilteredLicenses(licensesWithStatus);
+      setCachedLicenses(cacheKey, licensesWithStatus);
       
     } catch (error) {
       console.error("Error fetching licenses:", error);
       setError("Failed to load licenses. Please try refreshing.");
       toast.error("Failed to load licenses");
-      setLicenses([]);
-      setFilteredLicenses([]);
+      
+      if (licenses.length === 0) {
+        setLicenses([]);
+      }
     } finally {
       setIsLoading(false);
       setIsRefreshing(false);
+      isFetchingRef.current = false;
     }
-  };
+  }, [isAuthenticated, userIdentifier, viewType, licenses.length]);
 
+  // ⚡ OPTIMIZED: Fetch licenses on mount and when dependencies change
   useEffect(() => {
     if (isAuthenticated && userIdentifier) {
-      fetchLicenses();
+      // Only fetch if user or viewType changed
+      if (userIdentifier !== lastFetchedUserId.current || viewType !== lastFetchedViewType.current) {
+        fetchLicenses(true);
+      }
     } else {
       setIsLoading(false);
     }
-  }, [isAuthenticated, userIdentifier, viewType]);
+  }, [isAuthenticated, userIdentifier, viewType, fetchLicenses]);
 
-  // Filter licenses based on search and filters
-  useEffect(() => {
+  // ⚡ OPTIMIZED: Memoize filtered licenses calculation
+  const filteredLicenses = useMemo(() => {
     let result = licenses;
     
     // Apply search filter
@@ -209,17 +258,20 @@ const Licenses = () => {
       result = result.filter(license => license.payment_method === paymentMethodFilter);
     }
     
-    setFilteredLicenses(result);
-  }, [searchTerm, statusFilter, typeFilter, paymentMethodFilter, licenses]);
+    return result;
+  }, [searchTerm, statusFilter, typeFilter, paymentMethodFilter, licenses, calculateTimeRemaining]);
 
-  // Function to refresh licenses
-  const handleRefresh = () => {
-    setIsRefreshing(true);
-    fetchLicenses();
-  };
+  // ⚡ OPTIMIZED: Memoize refresh handler
+  const handleRefresh = useCallback(() => {
+    // Invalidate cache
+    if (userIdentifier) {
+      licensesCache.delete(`licenses-${userIdentifier}-${viewType}`);
+    }
+    fetchLicenses(true);
+  }, [userIdentifier, viewType, fetchLicenses]);
 
-  // Function to revoke license (only for licensor view)
-  const handleRevokeLicense = async (licenseId) => {
+  // ⚡ OPTIMIZED: Memoize revoke handler
+  const handleRevokeLicense = useCallback(async (licenseId) => {
     // ✅ Check network only if user has wallet (capability-based)
     if (!isCorrectNetwork && UserIdentifier.hasWalletAddress(user) && isWalletConnected) {
       toast.error("Please switch to Sepolia testnet first");
@@ -240,9 +292,12 @@ const Licenses = () => {
       
       if (response.success) {
         toast.success("License revoked successfully!");
-        // Refresh the licenses list
+        // Invalidate cache and refresh
+        if (userIdentifier) {
+          licensesCache.delete(`licenses-${userIdentifier}-${viewType}`);
+        }
         setTimeout(() => {
-          fetchLicenses();
+          fetchLicenses(true);
         }, 1000);
       } else {
         toast.error(response.message || "Failed to revoke license");
@@ -251,12 +306,11 @@ const Licenses = () => {
       console.error("Error revoking license:", error);
       toast.error("Failed to revoke license");
     }
-  };
+  }, [isCorrectNetwork, isWalletConnected, user, viewType, userIdentifier, fetchLicenses]);
 
-  // Function to view license details
-  const handleViewLicense = (license) => {
+  // ⚡ OPTIMIZED: Memoize view handler
+  const handleViewLicense = useCallback((license) => {
     const licenseId = license.license_id;
-    console.log("Viewing license details:", license);
     
     // Show detailed license information
     const timeRemaining = calculateTimeRemaining(license.end_date);
@@ -273,14 +327,17 @@ const Licenses = () => {
         ? `Expires in: ${timeRemaining.days}d ${timeRemaining.hours}h`
         : 'Expired')
     , { duration: 4000 });
-  };
+  }, [calculateTimeRemaining]);
 
-  // Function to get blockchain info
-  const handleGetBlockchainInfo = async (licenseId) => {
+  // ⚡ OPTIMIZED: Memoize blockchain info handler
+  const handleGetBlockchainInfo = useCallback(async (licenseId) => {
     try {
       const info = await licensesAPI.getLicenseInfo(licenseId);
       if (info.success) {
-        console.log("Blockchain license info:", info.license);
+        // Log to console only in development
+        if (process.env.NODE_ENV === 'development') {
+          console.log("Blockchain license info:", info.license);
+        }
         toast.success("Check console for blockchain data");
       } else {
         toast.error("Failed to get blockchain info");
@@ -289,26 +346,24 @@ const Licenses = () => {
       console.error("Error getting blockchain info:", error);
       toast.error("Failed to get blockchain info");
     }
-  };
+  }, []);
 
-  // Format date for display
-  const formatDate = (dateString) => {
+  // ⚡ OPTIMIZED: Memoize format functions
+  const formatDate = useCallback((dateString) => {
     if (!dateString) return 'N/A';
     try {
       return new Date(dateString).toLocaleDateString();
     } catch {
       return 'Invalid Date';
     }
-  };
+  }, []);
 
-  // Format address for display
-  const formatAddress = (address) => {
+  const formatAddress = useCallback((address) => {
     if (!address) return 'Unknown';
     return `${address.substring(0, 6)}...${address.substring(address.length - 4)}`;
-  };
+  }, []);
 
-  // Format amount with currency
-  const formatAmount = (license) => {
+  const formatAmount = useCallback((license) => {
     const amount = license.total_amount_eth || license.fee_paid;
     if (!amount) return 'N/A';
     
@@ -317,20 +372,19 @@ const Licenses = () => {
       return CurrencyConverter.formatUsd(usdAmount);
     }
     return CurrencyConverter.formatEth(amount);
-  };
+  }, []);
 
-  // Get license type display info
-  const getLicenseTypeDisplay = (type) => {
+  // ⚡ OPTIMIZED: Memoize display helper functions
+  const getLicenseTypeDisplay = useCallback((type) => {
     const typeInfo = {
       "LINK_ONLY": { label: "Link Only", color: "bg-blue-100 text-blue-800" },
       "ACCESS_WITH_WM": { label: "With Watermark", color: "bg-purple-100 text-purple-800" },
       "FULL_ACCESS": { label: "Full Access", color: "bg-green-100 text-green-800" }
     };
     return typeInfo[type] || { label: type, color: "bg-gray-100 text-gray-800" };
-  };
+  }, []);
 
-  // Get status display info
-  const getStatusDisplay = (license) => {
+  const getStatusDisplay = useCallback((license) => {
     const timeRemaining = calculateTimeRemaining(license.end_date);
     const isExpired = timeRemaining && timeRemaining.expired;
     
@@ -343,16 +397,20 @@ const Licenses = () => {
     } else {
       return { label: "Inactive", color: "bg-gray-100 text-gray-800", icon: FileText };
     }
-  };
+  }, [calculateTimeRemaining]);
 
-  // Get payment method display
-  const getPaymentMethodDisplay = (method) => {
+  const getPaymentMethodDisplay = useCallback((method) => {
     const methodInfo = {
       "crypto": { label: "Crypto", icon: Wallet, color: "bg-blue-100 text-blue-800" },
       "paypal": { label: "PayPal", icon: CreditCard, color: "bg-yellow-100 text-yellow-800" }
     };
     return methodInfo[method] || { label: method, icon: FileText, color: "bg-gray-100 text-gray-800" };
-  };
+  }, []);
+
+  // ⚡ OPTIMIZED: Memoize available payment methods
+  const availablePaymentMethods = useMemo(() => {
+    return UserIdentifier.getAvailablePaymentMethods(user).join(', ') || 'None';
+  }, [user?.id, user?._id, user?.wallet_address, user?.paypal_merchant_id]);
 
   // ✅ Removed wallet connection requirement - users can access licenses page without wallet
   // Licenses can be managed for both crypto and PayPal users, and wallet is only needed for crypto transactions
@@ -375,8 +433,8 @@ const Licenses = () => {
             <p className="mt-1 text-sm text-gray-500">
               Manage your artwork licenses and usage rights
             </p>
-            <p className="mt-1 text-xs text-gray-400">
-              User: {userIdentifier} (Methods: {UserIdentifier.getAvailablePaymentMethods(user).join(', ') || 'None'})
+              <p className="mt-1 text-xs text-gray-400">
+              User: {userIdentifier} (Methods: {availablePaymentMethods})
             </p>
           </div>
           <div className="mt-4 md:mt-0">
