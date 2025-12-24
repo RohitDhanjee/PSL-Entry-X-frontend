@@ -420,7 +420,7 @@ const ArtworkCardItem = React.memo(({
                 </>
               ) : (
                 <>
-                  <Wallet className="w-4 h-4 mr-2" />
+                  <Wallet className="w-4 h-4 mr-2 text-white" />
                   <span className="text-white">Register on Blockchain</span>
                 </>
               )}
@@ -436,7 +436,10 @@ const ArtworkCardItem = React.memo(({
             </button>
           ) : (
             <button
-              onClick={() => onListForSale(artwork)}
+            onClick={() => {
+              console.log('🔵 List for Sale clicked!', artwork);
+              onListForSale(artwork);
+            }}
               className="inline-flex items-center justify-center px-4 py-2 border border-transparent text-sm font-medium rounded-md text-white bg-blue-600 hover:bg-blue-700 w-full transition-colors"
             >
               <span className="text-white">List for Sale</span>
@@ -942,53 +945,93 @@ const MyArtworks = () => {
         </div>
       )}
 
-      {resaleModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50">
-          <div className="bg-white rounded-lg p-6 w-full max-w-md mx-4">
-            <div className="flex justify-between items-center mb-4">
-              <h3 className="text-lg font-bold">List Artwork for Resale</h3>
-              <button onClick={() => setResaleModalOpen(false)}><X className="w-6 h-6 text-gray-500" /></button>
-            </div>
+{resaleModalOpen && (
+  <div 
+    className="fixed inset-0 z-[9999] flex items-center justify-center bg-black bg-opacity-50"
+    style={{ zIndex: 9999 }}
+    onClick={(e) => {
+      if (e.target === e.currentTarget) {
+        setResaleModalOpen(false);
+      }
+    }}
+  >
+    <div 
+      className="bg-white rounded-lg p-6 w-full max-w-md mx-4 shadow-2xl"
+      onClick={(e) => e.stopPropagation()}
+    >
+      <div className="flex justify-between items-center mb-4">
+        <h3 className="text-lg font-bold">List Artwork for Resale</h3>
+        <button 
+          onClick={() => setResaleModalOpen(false)}
+          className="hover:bg-gray-100 rounded p-1"
+        >
+          <X className="w-6 h-6 text-gray-500" />
+        </button>
+      </div>
 
-            <form onSubmit={handleListForSale}>
-              <div className="mb-4">
-                <label className="block text-sm font-medium text-gray-700 mb-1">Set Price (ETH)</label>
-                <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                    <span className="text-gray-500 sm:text-sm">Ξ</span>
-                  </div>
-                  <input
-                    type="number"
-                    step="0.0001"
-                    min="0"
-                    required
-                    className="block w-full pl-7 pr-12 py-2 border border-gray-300 rounded-md focus:ring-blue-500 focus:border-blue-500"
-                    value={resalePrice}
-                    onChange={(e) => setResalePrice(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              <div className="flex gap-3 mt-6">
-                <button
-                  type="button"
-                  onClick={() => setResaleModalOpen(false)}
-                  className="flex-1 py-2 px-4 border border-gray-300 rounded-md text-gray-700 hover:bg-gray-50"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  className="flex-1 py-2 px-4 bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-50"
-                >
-                  {isSubmitting ? 'Listing...' : 'Confirm Listing'}
-                </button>
-              </div>
-            </form>
-          </div>
+      {selectedArtwork && (
+        <div className="mb-4 p-3 bg-gray-50 rounded-md">
+          <p className="text-sm text-gray-600">
+            <span className="font-medium">Artwork:</span> {selectedArtwork.title || `#${selectedArtwork.token_id}`}
+          </p>
         </div>
       )}
+
+      <form onSubmit={handleListForSale}>
+        <div className="mb-4">
+          <label className="block text-sm font-medium text-gray-700 mb-1">
+            Set Price (ETH)
+          </label>
+          <div className="relative">
+            <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+              <span className="text-gray-500 text-sm">Ξ</span>
+            </div>
+            <input
+              type="number"
+              step="0.0001"
+              min="0"
+              required
+              className="block w-full pl-7 pr-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
+              value={resalePrice}
+              onChange={(e) => setResalePrice(e.target.value)}
+              placeholder="0.0000"
+              autoFocus
+            />
+          </div>
+          {selectedArtwork?.price && (
+            <p className="text-xs text-gray-500 mt-1">
+              Previous price: {parseFloat(selectedArtwork.price).toFixed(4)} ETH
+            </p>
+          )}
+        </div>
+
+        <div className="flex gap-3 mt-6">
+          <button
+            type="button"
+            onClick={() => setResaleModalOpen(false)}
+            className="flex-1 py-2 px-4 border border-gray-300 rounded-md text-gray-700 hover:bg-gray-50 transition-colors font-medium"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={isSubmitting || !resalePrice || parseFloat(resalePrice) <= 0}
+            className="flex-1 py-2 px-4 bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors font-medium"
+          >
+            {isSubmitting ? (
+              <>
+                <Loader className="w-4 h-4 inline-block mr-2 animate-spin" />
+                <span className="text-white">Listing...</span>
+              </>
+            ) : (
+              <span className="text-white">Confirm Listing</span>
+            )}
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+)}
     </>
   );
 };
