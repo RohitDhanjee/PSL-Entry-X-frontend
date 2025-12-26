@@ -843,39 +843,79 @@ const Explorer = () => {
     }
   }, [effectiveUserId, activeRegistrationFilter]);
 
-  // ✅ SIMPLE: Reorder - recommendations first on page 1, exclude from page 2+
-  const reorderArtworks = useCallback((recommended, all, page = 1, maxItems = 10) => {
-    const recommendedIds = new Set(recommended.map(art => (art._id || art.id)?.toString()).filter(Boolean));
-    
-    const recommendedList = [];
-    const otherList = [];
-    
-    all.forEach(art => {
-      const id = (art._id || art.id)?.toString();
-      if (id && recommendedIds.has(id)) {
-        recommendedList.push(art);
-      } else {
-        otherList.push(art);
-      }
-    });
-    
-    // Page 1: Show all recommendations first, then regular artworks
-    if (page === 1) {
-      const remainingSlots = Math.max(0, maxItems - recommendedList.length);
-      const regularToShow = otherList.slice(0, remainingSlots);
-      return [...recommendedList, ...regularToShow];
+// ✅ FIXED: Reorder - recommendations first on page 1 (max 10), remaining recommended on page 2, then regular artworks
+const reorderArtworks = useCallback((recommended, all, page = 1, maxItems = 10) => {
+  const recommendedIds = new Set(recommended.map(art => (art._id || art.id)?.toString()).filter(Boolean));
+  
+  const recommendedList = [];
+  const otherList = [];
+  
+  all.forEach(art => {
+    const id = (art._id || art.id)?.toString();
+    if (id && recommendedIds.has(id)) {
+      recommendedList.push(art);
+    } else {
+      otherList.push(art);
     }
+  });
+  
+  console.log(`📊 Reordering for page ${page}: ${recommendedList.length} recommended, ${otherList.length} regular, maxItems: ${maxItems}`);
+  
+  // ✅ FIXED: Page 1 - Show max 10 recommended artworks, then fill remaining slots with regular artworks
+  if (page === 1) {
+    // Limit recommended artworks to maxItems (10)
+    const recommendedToShow = recommendedList.slice(0, maxItems);
+    const recommendedRemaining = recommendedList.length - recommendedToShow.length;
     
-    // Page 2+: Skip all recommendations, only show regular artworks
-    // Calculate how many regular artworks were shown on page 1
-    const recommendedCount = recommendedList.length;
-    const shownOnPage1 = recommendedCount + Math.max(0, maxItems - recommendedCount);
-    const regularShownOnPage1 = shownOnPage1 - recommendedCount;
+    // Calculate remaining slots for regular artworks
+    const remainingSlots = maxItems - recommendedToShow.length;
+    const regularToShow = otherList.slice(0, remainingSlots);
     
-    // Start from regular artworks that weren't shown on page 1
-    const start = regularShownOnPage1 + (page - 2) * maxItems;
-    return otherList.slice(start, start + maxItems);
-  }, []);
+    const result = [...recommendedToShow, ...regularToShow];
+    console.log(`📄 Page 1: Showing ${recommendedToShow.length} recommended + ${regularToShow.length} regular = ${result.length} total (${recommendedRemaining} recommended remaining for page 2)`);
+    return result;
+  }
+  
+  // ✅ FIXED: Page 2 - Show remaining recommended artworks (if any), then fill with regular artworks
+  if (page === 2) {
+    const recommendedOnPage1 = Math.min(recommendedList.length, maxItems);
+    const recommendedRemaining = recommendedList.length - recommendedOnPage1;
+    
+    if (recommendedRemaining > 0) {
+      // Show remaining recommended artworks first
+      const recommendedToShow = recommendedList.slice(recommendedOnPage1, recommendedOnPage1 + recommendedRemaining);
+      const remainingSlots = maxItems - recommendedToShow.length;
+      const regularToShow = otherList.slice(0, remainingSlots);
+      
+      const result = [...recommendedToShow, ...regularToShow];
+      console.log(`📄 Page 2: Showing ${recommendedToShow.length} remaining recommended + ${regularToShow.length} regular = ${result.length} total`);
+      return result;
+    } else {
+      // No remaining recommended, show regular artworks
+      const regularToShow = otherList.slice(0, maxItems);
+      console.log(`📄 Page 2: No remaining recommended, showing ${regularToShow.length} regular artworks`);
+      return regularToShow;
+    }
+  }
+  
+  // ✅ FIXED: Page 3+ - Calculate offset correctly including recommended artworks from previous pages
+  // Total recommended shown on page 1 and 2
+  const recommendedOnPage1 = Math.min(recommendedList.length, maxItems);
+  const recommendedRemaining = Math.max(0, recommendedList.length - recommendedOnPage1);
+  const recommendedOnPage2 = Math.min(recommendedRemaining, maxItems);
+  
+  // Regular artworks shown on page 1
+  const regularOnPage1 = maxItems - recommendedOnPage1;
+  // Regular artworks shown on page 2
+  const regularOnPage2 = maxItems - recommendedOnPage2;
+  
+  // Calculate starting index for regular artworks on current page
+  const regularStart = regularOnPage1 + regularOnPage2 + (page - 3) * maxItems;
+  const regularToShow = otherList.slice(regularStart, regularStart + maxItems);
+  
+  console.log(`📄 Page ${page}: Showing ${regularToShow.length} regular artworks (starting from index ${regularStart})`);
+  return regularToShow;
+}, []);
 
   // Perform semantic search
   const performSearch = async (query) => {
@@ -1758,12 +1798,14 @@ useEffect(() => {
   }, [currentPage, totalPages, goToPage]);
 
   // ✅ OPTIMIZED: useCallback and useMemo for recommended check
-  // ✅ FIXED: Only show "FOR YOU" badge on page 1
-  const isRecommended = useCallback((artworkId) => {
-    if (!artworkId || currentPage !== 1) return false; // Only show badge on page 1
-    const artworkIdStr = artworkId.toString();
-    return recommendedIdsSet.has(artworkIdStr);
-  }, [recommendedIdsSet, currentPage]);
+// ✅ FIXED: Show "FOR YOU" badge on all pages where recommended artworks appear
+const isRecommended = useCallback((artworkId) => {
+  if (!artworkId) return false;
+  const artworkIdStr = artworkId.toString();
+  // Check if artwork is in recommended set (works for all pages)
+  const isRecommendedArtwork = recommendedIdsSet.has(artworkIdStr);
+  return isRecommendedArtwork;
+}, [recommendedIdsSet]);
 
   // ✅ OPTIMIZED: Intersection Observer for infinite scroll (optional - disabled for page-based navigation)
   // Note: Commented out to use page-based navigation instead

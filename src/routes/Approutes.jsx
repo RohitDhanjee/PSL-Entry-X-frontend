@@ -36,6 +36,9 @@ import ArtworkProtection from '../pages/ArtworkProtection';
 import LicensingSystem from '../pages/LicensingSystem';
 import PiracyDetection from '../pages/PiracyDetection';
 import Pricing from '../pages/Pricing';
+import PrivacyPolicy from '../pages/PrivacyPolicy';
+import TermsOfService from '../pages/TermsOfService';
+import CopyrightPolicy from '../pages/CopyrightPolicy';
 // import PayPalOAuthCallback from '../pages/PaypalOAuthCallback';
 
 const AppRoutes = () => {
@@ -56,6 +59,9 @@ const AppRoutes = () => {
                     <Route path="licensing-system" element={<LicensingSystem />} />
                     <Route path="piracy-detection" element={<PiracyDetection />} />
                     <Route path="pricing" element={<Pricing />} />
+                    <Route path="privacy" element={<PrivacyPolicy />} />
+                    <Route path="terms-of-service" element={<TermsOfService />} />
+                    <Route path="copyright-policy" element={<CopyrightPolicy />} />
                     <Route path="sale/:tokenId" element={<SalePage />} />
                     <Route path="license/:tokenId" element={<LicensePage />} />
                     <Route path="artwork/:tokenId" element={<ArtworkDetail />} />

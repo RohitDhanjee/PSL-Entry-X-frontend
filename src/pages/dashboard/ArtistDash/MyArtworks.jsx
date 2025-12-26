@@ -547,7 +547,16 @@ const MyArtworks = () => {
 
     return null;
   }, [user?.id, user?._id, user?.user_id, user?.wallet_address, user?.paypal_merchant_id]);
-
+  useEffect(() => {
+    console.log('👤 User Identifier Check:', {
+      userIdentifier,
+      userId: user?.id,
+      user_id: user?._id,
+      wallet_address: user?.wallet_address,
+      paypal_merchant_id: user?.paypal_merchant_id,
+      token: localStorage.getItem('token')?.substring(0, 20) + '...'
+    });
+  }, [userIdentifier, user]);
   // Memoized helper functions
   const formatDate = useCallback((dateString) => {
     if (!dateString) return 'Unknown Date';
@@ -636,8 +645,20 @@ const MyArtworks = () => {
 
     try {
       const response = await artworksAPI.getByOwner(userIdentifier, { page: 1, size: 100 });
-
+      console.log('🔍 Full API response:', response); // Debug log
       let artworksData = response.data || response.artworks || [];
+
+      if (response?.data && Array.isArray(response.data)) {
+        artworksData = response.data;
+      } else if (response?.artworks && Array.isArray(response.artworks)) {
+        artworksData = response.artworks;
+      } else if (Array.isArray(response)) {
+        artworksData = response;
+      } else if (response?.data?.artworks && Array.isArray(response.data.artworks)) {
+        artworksData = response.data.artworks;
+      }
+      
+      console.log('🔍 Processed artworks data:', artworksData.length, 'artworks');
 
       if (Array.isArray(artworksData)) {
         // Optimized: Single-pass filtering and deduplication
@@ -659,7 +680,7 @@ const MyArtworks = () => {
           seenIds.add(artworkId);
           uniqueArtworks.push(artwork);
         }
-
+        console.log('✅ Final unique artworks:', uniqueArtworks.length);
         setArtworks(uniqueArtworks);
         setCachedArtworks(cacheKey, uniqueArtworks);
       } else {
@@ -681,7 +702,7 @@ const MyArtworks = () => {
       isInitialMount.current = false;
       isFetchingRef.current = false;
     }
-  }, [userIdentifier, user, artworks.length]);
+  }, [userIdentifier, user]);
 
   // Fetch user artworks on mount and when user ID changes
   useEffect(() => {
@@ -693,11 +714,15 @@ const MyArtworks = () => {
       return;
     }
 
-    if (userIdentifier && userIdentifier !== lastFetchedUserId.current) {
+    if (userIdentifier && userIdentifier !== lastFetchedUserId.current ) {
       fetchArtworks(true);
-    } else if (userIdentifier && artworks.length === 0 && !isLoading) {
-      fetchArtworks(true);
-    } else if (!userIdentifier && isInitialMount.current) {
+    // ✅ FIXED: Add check to prevent re-fetching when already fetched
+} else if (userIdentifier && artworks.length === 0 && !isLoading && !isFetchingRef.current) {
+  // Only fetch if we haven't fetched for this user yet
+  if (userIdentifier !== lastFetchedUserId.current) {
+    fetchArtworks(true);
+  }
+} else if (!userIdentifier && isInitialMount.current) {
       const timeoutId = setTimeout(() => {
         const retryIdentifier = UserIdentifier.getUserIdentifier(user);
         if (retryIdentifier && retryIdentifier !== lastFetchedUserId.current) {
@@ -707,7 +732,7 @@ const MyArtworks = () => {
 
       return () => clearTimeout(timeoutId);
     }
-  }, [isAuthenticated, userIdentifier, artworks.length, isLoading, fetchArtworks, user]);
+  }, [isAuthenticated, userIdentifier, isLoading, fetchArtworks, user]);
 
   // Memoized callback handlers
   const openResaleModal = useCallback((artwork) => {
@@ -902,7 +927,7 @@ const MyArtworks = () => {
         </div>
       )}
 
-      {isLoading ? (
+      {isLoading && isFetchingRef.current? (
         <div className="flex justify-center p-12">
           <LoadingSpinner size="medium" />
         </div>
