@@ -23,6 +23,7 @@ import { artworksAPI, licensesAPI } from "../services/api";
 import { UserIdentifier, CurrencyConverter, ArtworkStatus } from "../utils/currencyUtils";
 import { useSettings } from "../context/SettingsContext";
 import toast from "react-hot-toast";
+import axios from "axios";
 
 const schema = yup.object({
   license_type: yup
@@ -50,6 +51,7 @@ const LicensePage = () => {
   const [isOwner, setIsOwner] = useState(false);
   const [licenseConfig, setLicenseConfig] = useState(null);
   const [paymentMethod, setPaymentMethod] = useState("crypto");
+  const [platformFeeRate, setPlatformFeeRate] = useState(0.2); // Default 20%
 
   const {
     register,
@@ -144,33 +146,35 @@ const LicensePage = () => {
                 "Failed to fetch dynamic prices, using defaults:",
                 priceError
               );
+
+              const platformFeeDecimal = platformFeeRate; // e.g., 0.2 for 20%
               // Fallback to default calculation
               setPriceInfo({
                 prices: {
                   LINK_ONLY: {
                     license_fee_eth: artworkResponse.price * 0.2,
-                    platform_fee_eth: artworkResponse.price * 0.2 * 0.05,
-                    total_amount_eth: artworkResponse.price * 0.2,
+                    platform_fee_eth: artworkResponse.price * platformFeeDecimal,  // ✅ Dynamic platform fee
+                    total_amount_eth: (artworkResponse.price * 0.2) + (artworkResponse.price * platformFeeDecimal),
                     license_percentage: 20,
                     duration_days: 30,
                   },
                   ACCESS_WITH_WM: {
                     license_fee_eth: artworkResponse.price * 0.7,
-                    platform_fee_eth: artworkResponse.price * 0.7 * 0.05,
-                    total_amount_eth: artworkResponse.price * 0.7,
+                    platform_fee_eth: artworkResponse.price * platformFeeDecimal,  // ✅ Dynamic platform fee
+                    total_amount_eth: (artworkResponse.price * 0.7) + (artworkResponse.price * platformFeeDecimal),
                     license_percentage: 70,
                     duration_days: 30,
                   },
                   FULL_ACCESS: {
                     license_fee_eth: artworkResponse.price * 0.9,
-                    platform_fee_eth: artworkResponse.price * 0.9 * 0.05,
-                    total_amount_eth: artworkResponse.price * 0.9,
+                    platform_fee_eth: artworkResponse.price * platformFeeDecimal,  // ✅ Dynamic platform fee
+                    total_amount_eth: (artworkResponse.price * 0.9) + (artworkResponse.price * platformFeeDecimal),
                     license_percentage: 90,
                     duration_days: 30,
                   },
                 },
                 duration_days: 30,
-                platform_fee_percentage: 5,
+                platform_fee_percentage: platformFeeRate * 100,  // ✅ Use dynamic fee
                 config_name: "Fallback",
               });
             }
@@ -191,6 +195,27 @@ const LicensePage = () => {
       fetchData();
     }
   }, [tokenId, account, userIdentifier]);
+
+  // ✅ Fetch platform fee percentage (add this new useEffect)
+  useEffect(() => {
+    const fetchPlatformFee = async () => {
+      try {
+        const baseURL = import.meta.env.VITE_BASE_URL_BACKEND;
+        const response = await axios.get(`${baseURL}/artwork/settings/platform-fee`);
+        const feePercentage = response.data.value || response.data.fee || response.data.platform_fee;
+        
+        if (feePercentage !== undefined && !isNaN(feePercentage)) {
+          setPlatformFeeRate(parseFloat(feePercentage) / 100);
+          console.log(`Dynamic platform fee loaded: ${feePercentage}%`);
+        }
+      } catch (error) {
+        console.error("Failed to fetch platform fee, using default 20%", error);
+        setPlatformFeeRate(0.2); // Default 20%
+      }
+    };
+    
+    fetchPlatformFee();
+  }, []);
 
   const handlePurchaseLicense = async (data) => {
     // ✅ Handle PayPal payment method
@@ -371,7 +396,8 @@ const LicensePage = () => {
         try {
           const confirmResponse = await licensesAPI.confirmPurchase({
             tx_hash: txResponse.hash,
-            license_id: licenseResponse.license_id
+            token_id: parseInt(tokenId),  // ✅ Add token_id from URL params
+            license_type: data.license_type  // ✅ Add license_type from form
           });
 
           toast.dismiss(confirmToast);
@@ -951,17 +977,20 @@ const LicensePage = () => {
                     </div>
                     <div className="border-t pt-2 mt-2">
                       <div className="flex justify-between font-medium">
-                        <span className="text-gray-900">You Pay:</span>
+                        <span className="text-gray-900">Total Amount:</span>
                         <span className="font-mono text-green-600">
                           {formatPrice(selectedPriceInfo.total_amount_eth)}
                         </span>
                       </div>
-                      <div className="flex justify-between text-xs text-gray-500">
+                      {/* <div className="flex justify-between text-xs text-gray-500">
                         <span>Owner Receives:</span>
                         <span>
-                          {formatPrice(selectedPriceInfo.actual_amount_eth)}
+                          
+                            {formatPrice(
+                              selectedPriceInfo.license_fee_eth - selectedPriceInfo.platform_fee_eth
+                            )}
                         </span>
-                      </div>
+                      </div> */}
                     </div>
                   </div>
                 </div>

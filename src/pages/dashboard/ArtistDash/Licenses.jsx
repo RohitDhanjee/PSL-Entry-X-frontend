@@ -1,10 +1,10 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
-import { 
-  Shield, 
-  XCircle, 
-  CheckCircle, 
-  FileText, 
-  Search, 
+import {
+  Shield,
+  XCircle,
+  CheckCircle,
+  FileText,
+  Search,
   RefreshCw,
   Eye,
   ExternalLink,
@@ -40,7 +40,7 @@ const setCachedLicenses = (key, data) => {
 };
 
 const Licenses = () => {
-  const { account, isCorrectNetwork } = useWeb3();
+  const { account, isCorrectNetwork, sendTransaction } = useWeb3();
   const { isAuthenticated, isWalletConnected, user } = useAuth();
 
   const [licenses, setLicenses] = useState([]);
@@ -52,6 +52,11 @@ const Licenses = () => {
   const [viewType, setViewType] = useState("licensee");
   const [error, setError] = useState(null);
   const [paymentMethodFilter, setPaymentMethodFilter] = useState("all");
+
+  // ✅ Add modal state for blockchain info
+  const [blockchainModalOpen, setBlockchainModalOpen] = useState(false);
+  const [blockchainInfo, setBlockchainInfo] = useState(null);
+  const [loadingBlockchainInfo, setLoadingBlockchainInfo] = useState(false);
 
   const lastFetchedUserId = useRef(null);
   const lastFetchedViewType = useRef(null);
@@ -65,17 +70,17 @@ const Licenses = () => {
   // ⚡ OPTIMIZED: Memoize calculateTimeRemaining function
   const calculateTimeRemaining = useCallback((endDate) => {
     if (!endDate) return null;
-    
+
     const end = new Date(endDate);
     const now = new Date();
     const diffMs = end - now;
-    
+
     if (diffMs <= 0) return { expired: true, days: 0, hours: 0, totalHours: 0 };
-    
+
     const days = Math.floor(diffMs / (1000 * 60 * 60 * 24));
     const hours = Math.floor((diffMs % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
     const totalHours = Math.floor(diffMs / (1000 * 60 * 60));
-    
+
     return { expired: false, days, hours, totalHours };
   }, []);
 
@@ -83,9 +88,9 @@ const Licenses = () => {
   const fetchLicenses = useCallback(async (forceRefresh = false) => {
     if (isFetchingRef.current) return;
     if (!isAuthenticated || !userIdentifier) return;
-    
+
     const cacheKey = `licenses-${userIdentifier}-${viewType}`;
-    
+
     // Check cache first (unless forcing refresh)
     if (!forceRefresh && userIdentifier) {
       const cached = getCachedLicenses(cacheKey);
@@ -96,28 +101,28 @@ const Licenses = () => {
         return;
       }
     }
-    
+
     // Skip if same user ID and viewType and not forcing refresh
-    if (!forceRefresh && userIdentifier === lastFetchedUserId.current && 
-        viewType === lastFetchedViewType.current && licenses.length > 0) {
+    if (!forceRefresh && userIdentifier === lastFetchedUserId.current &&
+      viewType === lastFetchedViewType.current && licenses.length > 0) {
       return;
     }
-    
+
     isFetchingRef.current = true;
     lastFetchedUserId.current = userIdentifier;
     lastFetchedViewType.current = viewType;
     setIsRefreshing(true);
     setError(null);
-    
+
     try {
-      const response = await licensesAPI.getByUser(userIdentifier, { 
+      const response = await licensesAPI.getByUser(userIdentifier, {
         as_licensee: viewType === "licensee",
         page: 1,
         size: 100
       });
-      
+
       let userLicenses = [];
-      
+
       // Handle different response structures
       if (response && response.licenses && Array.isArray(response.licenses)) {
         userLicenses = response.licenses;
@@ -132,24 +137,24 @@ const Licenses = () => {
         console.warn("Unexpected licenses response structure:", response);
         userLicenses = [];
       }
-      
+
       // Filter and validate licenses for the new contract structure
       // ✅ Support both crypto (with addresses) and PayPal (with user IDs) licenses
       const validLicenses = userLicenses.filter(license => {
         // Check basic required fields
-        const hasBasicFields = license && 
-               (license.license_id !== undefined) &&
-               license.token_id !== undefined &&
-               license.license_type;
-        
+        const hasBasicFields = license &&
+          (license.license_id !== undefined) &&
+          license.token_id !== undefined &&
+          license.license_type;
+
         // ✅ For crypto licenses: require addresses
         // ✅ For PayPal licenses: require buyer_id/owner_id (addresses can be empty)
         const hasCryptoAddresses = (license.buyer_address || license.licensee_address) &&
-                                   (license.owner_address || license.licensor_address);
+          (license.owner_address || license.licensor_address);
         const hasPaypalIds = license.buyer_id && license.owner_id;
-        
+
         const isValid = hasBasicFields && (hasCryptoAddresses || hasPaypalIds);
-        
+
         if (!isValid) {
           console.warn("Filtering out invalid license:", license);
           console.warn("  - hasBasicFields:", hasBasicFields);
@@ -163,7 +168,7 @@ const Licenses = () => {
       const licensesWithStatus = validLicenses.map(license => {
         const timeRemaining = calculateTimeRemaining(license.end_date);
         const isExpired = timeRemaining && timeRemaining.expired;
-        
+
         // If license is active but expired, mark it as expired
         if (license.is_active && isExpired) {
           return {
@@ -172,18 +177,18 @@ const Licenses = () => {
             status: "EXPIRED"
           };
         }
-        
+
         return license;
       });
-      
+
       setLicenses(licensesWithStatus);
       setCachedLicenses(cacheKey, licensesWithStatus);
-      
+
     } catch (error) {
       console.error("Error fetching licenses:", error);
       setError("Failed to load licenses. Please try refreshing.");
       toast.error("Failed to load licenses");
-      
+
       if (licenses.length === 0) {
         setLicenses([]);
       }
@@ -209,7 +214,7 @@ const Licenses = () => {
   // ⚡ OPTIMIZED: Memoize filtered licenses calculation
   const filteredLicenses = useMemo(() => {
     let result = licenses;
-    
+
     // Apply search filter
     if (searchTerm) {
       const term = searchTerm.toLowerCase();
@@ -219,7 +224,7 @@ const Licenses = () => {
         const licensor = license.owner_address || license.licensor_address || "";
         const tokenId = license.token_id?.toString() || "";
         const licenseId = license.license_id?.toString() || "";
-        
+
         return (
           artworkTitle.toLowerCase().includes(term) ||
           licensee.toLowerCase().includes(term) ||
@@ -229,14 +234,14 @@ const Licenses = () => {
         );
       });
     }
-    
+
     // Apply status filter (updated for expiration)
     if (statusFilter !== "all") {
       result = result.filter(license => {
         const timeRemaining = calculateTimeRemaining(license.end_date);
         const isExpired = timeRemaining && timeRemaining.expired;
         const isActuallyActive = license.is_active !== false && !isExpired;
-        
+
         if (statusFilter === "active") {
           return isActuallyActive;
         } else if (statusFilter === "expired") {
@@ -247,7 +252,7 @@ const Licenses = () => {
         return true;
       });
     }
-    
+
     // Apply type filter
     if (typeFilter !== "all") {
       result = result.filter(license => license.license_type === typeFilter);
@@ -257,7 +262,7 @@ const Licenses = () => {
     if (paymentMethodFilter !== "all") {
       result = result.filter(license => license.payment_method === paymentMethodFilter);
     }
-    
+
     return result;
   }, [searchTerm, statusFilter, typeFilter, paymentMethodFilter, licenses, calculateTimeRemaining]);
 
@@ -284,38 +289,125 @@ const Licenses = () => {
     }
 
     try {
-      const revokeToast = toast.loading("Revoking license...");
-      
+      const revokeToast = toast.loading("Preparing license revocation...");
+
       const response = await licensesAPI.revoke(licenseId);
-      
+
       toast.dismiss(revokeToast);
-      
-      if (response.success) {
-        toast.success("License revoked successfully!");
-        // Invalidate cache and refresh
-        if (userIdentifier) {
-          licensesCache.delete(`licenses-${userIdentifier}-${viewType}`);
+
+      // ✅ Check if blockchain transaction is required
+      if (response.requires_blockchain && response.transaction) {
+        // This is a crypto license - need to sign blockchain transaction
+        if (!account) {
+          toast.error("Please connect your wallet to revoke this license");
+          return;
         }
-        setTimeout(() => {
-          fetchLicenses(true);
-        }, 1000);
+
+        if (!isCorrectNetwork) {
+          toast.error("Please switch to Sepolia testnet first");
+          return;
+        }
+
+        try {
+          // Prepare transaction parameters for MetaMask
+          const txParams = {
+            to: response.transaction.to,
+            data: response.transaction.data,
+            from: account,
+            value: response.transaction.value || '0x0',
+          };
+
+          // Add gas settings - handle both EIP-1559 and legacy gas
+          if (response.transaction.maxFeePerGas && response.transaction.maxPriorityFeePerGas) {
+            txParams.maxFeePerGas = response.transaction.maxFeePerGas;
+            txParams.maxPriorityFeePerGas = response.transaction.maxPriorityFeePerGas;
+          } else if (response.transaction.gasPrice) {
+            txParams.gasPrice = response.transaction.gasPrice;
+          }
+
+          // Add gas limit if provided
+          if (response.transaction.gas) {
+            txParams.gasLimit = response.transaction.gas;
+          }
+
+          console.log("Sending revoke transaction to MetaMask:", txParams);
+
+          const signToast = toast.loading("Please sign the transaction in MetaMask...");
+
+          const txResponse = await sendTransaction(txParams);
+
+          toast.dismiss(signToast);
+
+          if (!txResponse || !txResponse.hash) {
+            throw new Error("No transaction hash received from MetaMask");
+          }
+
+          toast.success("Transaction submitted! Waiting for confirmation...");
+
+          // Step 2: Confirm the transaction with backend
+          const confirmToast = toast.loading("Confirming revocation on blockchain...");
+
+          const confirmResponse = await licensesAPI.confirmRevoke(licenseId, {
+            tx_hash: txResponse.hash
+          });
+
+          toast.dismiss(confirmToast);
+
+          if (confirmResponse.success) {
+            toast.success("License revoked successfully on blockchain!");
+
+            // ✅ Store blockchain licenseId if different from database licenseId
+            if (confirmResponse.blockchain_license_id && confirmResponse.blockchain_license_id !== licenseId) {
+              console.log(`⚠️ License ID mismatch - DB: ${licenseId}, Blockchain: ${confirmResponse.blockchain_license_id}`);
+            }
+            // Invalidate cache and refresh
+            if (userIdentifier) {
+              licensesCache.delete(`licenses-${userIdentifier}-${viewType}`);
+            }
+            setBlockchainInfo(null);
+            setTimeout(() => {
+              fetchLicenses(true);
+            }, 1000);
+          } else {
+            toast.error(confirmResponse.message || "Failed to confirm revocation");
+          }
+        } catch (txError) {
+          console.error("Error signing/confirming revoke transaction:", txError);
+          if (txError.message && txError.message.includes("User rejected")) {
+            toast.error("Transaction rejected by user");
+          } else {
+            toast.error("Failed to complete blockchain revocation: " + (txError.message || "Unknown error"));
+          }
+        }
       } else {
-        toast.error(response.message || "Failed to revoke license");
+        // PayPal license or non-blockchain - already revoked in database
+        if (response.success) {
+          toast.success("License revoked successfully!");
+          // Invalidate cache and refresh
+          if (userIdentifier) {
+            licensesCache.delete(`licenses-${userIdentifier}-${viewType}`);
+          }
+          setTimeout(() => {
+            fetchLicenses(true);
+          }, 1000);
+        } else {
+          toast.error(response.message || "Failed to revoke license");
+        }
       }
     } catch (error) {
       console.error("Error revoking license:", error);
-      toast.error("Failed to revoke license");
+      toast.error(error.response?.data?.detail || error.message || "Failed to revoke license");
     }
-  }, [isCorrectNetwork, isWalletConnected, user, viewType, userIdentifier, fetchLicenses]);
+  }, [isCorrectNetwork, isWalletConnected, user, viewType, userIdentifier, fetchLicenses, account, sendTransaction]);
 
   // ⚡ OPTIMIZED: Memoize view handler
   const handleViewLicense = useCallback((license) => {
     const licenseId = license.license_id;
-    
+
     // Show detailed license information
     const timeRemaining = calculateTimeRemaining(license.end_date);
     const duration = license.duration_days || 30;
-    
+
     toast.success(
       `License #${licenseId}\n` +
       `Artwork: Token #${license.token_id}\n` +
@@ -323,50 +415,61 @@ const Licenses = () => {
       `Payment: ${license.payment_method || 'crypto'}\n` +
       `Duration: ${duration} days\n` +
       `Status: ${license.is_active ? 'Active' : 'Inactive'}\n` +
-      (timeRemaining && !timeRemaining.expired 
+      (timeRemaining && !timeRemaining.expired
         ? `Expires in: ${timeRemaining.days}d ${timeRemaining.hours}h`
         : 'Expired')
-    , { duration: 4000 });
+      , { duration: 4000 });
   }, [calculateTimeRemaining]);
 
   // ⚡ OPTIMIZED: Memoize blockchain info handler
   const handleGetBlockchainInfo = useCallback(async (licenseId) => {
+    setLoadingBlockchainInfo(true);
+    setBlockchainModalOpen(true);
+    setBlockchainInfo(null);
+
     try {
       const info = await licensesAPI.getLicenseInfo(licenseId);
-      if (info.success) {
-        // Log to console only in development
-        if (process.env.NODE_ENV === 'development') {
-          console.log("Blockchain license info:", info.license);
-        }
-        toast.success("Check console for blockchain data");
+
+      // ✅ Check if response has license data
+      if (info && (info.success || info.license_id || info.token_id)) {
+        setBlockchainInfo(info.license || info);
+        toast.success("Blockchain info loaded");
       } else {
+        setBlockchainInfo(null);
         toast.error("Failed to get blockchain info");
       }
     } catch (error) {
       console.error("Error getting blockchain info:", error);
+      setBlockchainInfo(null);
       toast.error("Failed to get blockchain info");
+    } finally {
+      setLoadingBlockchainInfo(false);
     }
   }, []);
 
-  // ⚡ OPTIMIZED: Memoize format functions
-  const formatDate = useCallback((dateString) => {
-    if (!dateString) return 'N/A';
+  // ✅ Format date helper
+  const formatDate = useCallback((timestamp) => {
+    if (!timestamp) return 'N/A';
     try {
-      return new Date(dateString).toLocaleDateString();
+      if (typeof timestamp === 'number') {
+        return new Date(timestamp * 1000).toLocaleString();
+      }
+      return new Date(timestamp).toLocaleString();
     } catch {
       return 'Invalid Date';
     }
   }, []);
 
+  // ✅ Format address helper
   const formatAddress = useCallback((address) => {
-    if (!address) return 'Unknown';
-    return `${address.substring(0, 6)}...${address.substring(address.length - 4)}`;
+    if (!address) return 'N/A';
+    return `${address.slice(0, 6)}...${address.slice(-4)}`;
   }, []);
 
   const formatAmount = useCallback((license) => {
     const amount = license.total_amount_eth || license.fee_paid;
     if (!amount) return 'N/A';
-    
+
     if (license.payment_method === 'paypal') {
       const usdAmount = CurrencyConverter.ethToUsd(amount);
       return CurrencyConverter.formatUsd(usdAmount);
@@ -387,7 +490,7 @@ const Licenses = () => {
   const getStatusDisplay = useCallback((license) => {
     const timeRemaining = calculateTimeRemaining(license.end_date);
     const isExpired = timeRemaining && timeRemaining.expired;
-    
+
     if (license.is_active === false && !isExpired) {
       return { label: "Revoked", color: "bg-red-100 text-red-800", icon: XCircle };
     } else if (isExpired) {
@@ -424,148 +527,321 @@ const Licenses = () => {
   }
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-      {/* Header */}
-      <div className="mb-6">
-        <div className="flex flex-col md:flex-row md:items-center justify-between">
-          <div>
-            <h1 className="text-2xl font-bold text-gray-900">License Management</h1>
-            <p className="mt-1 text-sm text-gray-500">
-              Manage your artwork licenses and usage rights
-            </p>
-              <p className="mt-1 text-xs text-gray-400">
-              User: {userIdentifier} (Methods: {availablePaymentMethods})
-            </p>
-          </div>
-          <div className="mt-4 md:mt-0">
-            <button
-              onClick={handleRefresh}
-              disabled={isRefreshing}
-              className="inline-flex items-center px-3 py-2 border border-gray-300 rounded-md text-sm bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-50"
-              title="Refresh Licenses"
-            >
-              <RefreshCw className={`w-4 h-4 mr-2 ${isRefreshing ? 'animate-spin' : ''}`} />
-              Refresh
-            </button>
+    <div className="min-h-screen bg-gray-50 py-8">
+      {/* ✅ Blockchain Info Modal */}
+      {blockchainModalOpen && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-lg shadow-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto">
+            {/* Modal Header */}
+            <div className="sticky top-0 bg-white border-b px-6 py-4 flex items-center justify-between">
+              <h2 className="text-xl font-bold text-gray-900 flex items-center gap-2">
+                <Shield className="w-5 h-5 text-blue-600" />
+                Blockchain License Information
+              </h2>
+              <button
+                onClick={() => {
+                  setBlockchainModalOpen(false);
+                  setBlockchainInfo(null);
+                }}
+                className="text-gray-400 hover:text-gray-600 transition-colors"
+              >
+                <XCircle className="w-6 h-6" />
+              </button>
+            </div>
+
+            {/* Modal Content */}
+            <div className="p-6">
+              {loadingBlockchainInfo ? (
+                <div className="flex items-center justify-center py-12">
+                  <LoadingSpinner size="medium" text="Loading blockchain data..." />
+                  {/* <span className="ml-3 text-gray-600">Loading blockchain data...</span> */}
+                </div>
+              ) : blockchainInfo ? (
+                <div className="space-y-4">
+                  {/* License ID & Token ID */}
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="bg-blue-50 p-4 rounded-lg">
+                      <div className="text-sm text-gray-600 mb-1">License ID</div>
+                      <div className="text-lg font-semibold text-blue-900">
+                        #{blockchainInfo.license_id ?? blockchainInfo.license?.license_id ?? 'N/A'}
+                      </div>
+                    </div>
+                    <div className="bg-green-50 p-4 rounded-lg">
+                      <div className="text-sm text-gray-600 mb-1">Token ID</div>
+                      <div className="text-lg font-semibold text-green-900">
+                        #{blockchainInfo.token_id ?? blockchainInfo.license?.token_id ?? 'N/A'}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* License Type & Status */}
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="bg-purple-50 p-4 rounded-lg">
+                      <div className="text-sm text-gray-600 mb-1">License Type</div>
+                      <div className="text-lg font-semibold text-purple-900">
+                        {blockchainInfo.license_type ?? blockchainInfo.license?.license_type ?? 'N/A'}
+                      </div>
+                    </div>
+                    <div className="bg-orange-50 p-4 rounded-lg">
+                      <div className="text-sm text-gray-600 mb-1">Status</div>
+                      <div className="flex items-center gap-2">
+                        {blockchainInfo.is_active ?? blockchainInfo.license?.is_active ? (
+                          <>
+                            <CheckCircle className="w-5 h-5 text-green-600" />
+                            <span className="text-lg font-semibold text-green-900">Active</span>
+                          </>
+                        ) : (
+                          <>
+                            <XCircle className="w-5 h-5 text-red-600" />
+                            <span className="text-lg font-semibold text-red-900">Inactive</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Addresses */}
+                  <div className="bg-gray-50 p-4 rounded-lg space-y-3">
+                    <div className="flex items-center gap-2 text-gray-700 mb-3">
+                      <Wallet className="w-4 h-4" />
+                      <span className="font-semibold">Addresses</span>
+                    </div>
+                    <div className="space-y-2">
+                      <div>
+                        <div className="text-sm text-gray-600 mb-1">Owner Address</div>
+                        <div className="font-mono text-sm bg-white p-2 rounded border">
+                          {formatAddress(blockchainInfo.owner_address ?? blockchainInfo.license?.owner_address)}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-sm text-gray-600 mb-1">Buyer Address</div>
+                        <div className="font-mono text-sm bg-white p-2 rounded border">
+                          {formatAddress(blockchainInfo.buyer_address ?? blockchainInfo.license?.buyer_address)}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Amounts */}
+                  {(blockchainInfo.total_amount_wei || blockchainInfo.license?.total_amount_wei) && (
+                    <div className="bg-yellow-50 p-4 rounded-lg space-y-3">
+                      <div className="flex items-center gap-2 text-gray-700 mb-3">
+                        <CreditCard className="w-4 h-4" />
+                        <span className="font-semibold">Payment Information</span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-3">
+                        {blockchainInfo.license_fee_wei || blockchainInfo.license?.license_fee_wei ? (
+                          <div>
+                            <div className="text-sm text-gray-600 mb-1">License Fee</div>
+                            <div className="font-mono text-sm font-semibold">
+                              {CurrencyConverter.formatEth(
+                                parseFloat(blockchainInfo.license_fee_wei ?? blockchainInfo.license?.license_fee_wei ?? 0) / 1e18
+                              )}
+                            </div>
+                          </div>
+                        ) : null}
+                        {blockchainInfo.total_amount_wei || blockchainInfo.license?.total_amount_wei ? (
+                          <div>
+                            <div className="text-sm text-gray-600 mb-1">Total Amount</div>
+                            <div className="font-mono text-sm font-semibold text-green-700">
+                              {CurrencyConverter.formatEth(
+                                parseFloat(blockchainInfo.total_amount_wei ?? blockchainInfo.license?.total_amount_wei ?? 0) / 1e18
+                              )}
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Purchase Time */}
+                  {(blockchainInfo.purchase_time || blockchainInfo.license?.purchase_time) && (
+                    <div className="bg-indigo-50 p-4 rounded-lg">
+                      <div className="flex items-center gap-2 text-gray-700 mb-2">
+                        <Calendar className="w-4 h-4" />
+                        <span className="font-semibold">Purchase Information</span>
+                      </div>
+                      <div className="text-sm">
+                        <div className="text-gray-600 mb-1">Purchase Time</div>
+                        <div className="font-mono text-sm">
+                          {formatDate(blockchainInfo.purchase_time ?? blockchainInfo.license?.purchase_time)}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Source Info */}
+                  {blockchainInfo.source && (
+                    <div className="bg-gray-100 p-3 rounded-lg text-sm text-gray-600">
+                      <Info className="w-4 h-4 inline mr-2" />
+                      Source: {blockchainInfo.source === 'blockchain' ? 'Blockchain (On-chain)' : blockchainInfo.source}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="text-center py-12">
+                  <AlertTriangle className="w-12 h-12 text-yellow-500 mx-auto mb-4" />
+                  <p className="text-gray-600">No blockchain information available</p>
+                </div>
+              )}
+            </div>
+
+            {/* Modal Footer
+            <div className="sticky bottom-0 bg-gray-50 border-t px-6 py-4 flex justify-end">
+              <button
+                onClick={() => {
+                  setBlockchainModalOpen(false);
+                  setBlockchainInfo(null);
+                }}
+                className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
+              >
+                Close
+              </button>
+            </div> */}
           </div>
         </div>
-      </div>
-
-      {/* Error Message */}
-      {error && (
-        <div className="mb-6 bg-red-50 border border-red-200 rounded-lg p-4">
-          <div className="flex items-start">
-            <AlertTriangle className="w-5 h-5 text-red-400 mt-0.5 mr-3" />
+      )}
+      {/*Main Content*/}
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        {/* Header */}
+        <div className="mb-6">
+          <div className="flex flex-col md:flex-row md:items-center justify-between">
             <div>
-              <p className="text-red-800">{error}</p>
-              <button 
+              <h1 className="text-2xl font-bold text-gray-900">License Management</h1>
+              <p className="mt-1 text-sm text-gray-500">
+                Manage your artwork licenses and usage rights
+              </p>
+              <p className="mt-1 text-xs text-gray-400">
+                User: {userIdentifier} (Methods: {availablePaymentMethods})
+              </p>
+            </div>
+            <div className="mt-4 md:mt-0">
+              <button
                 onClick={handleRefresh}
-                className="mt-2 text-sm text-red-600 hover:text-red-800 underline"
+                disabled={isRefreshing}
+                className="inline-flex items-center px-3 py-2 border border-gray-300 rounded-md text-sm bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                title="Refresh Licenses"
               >
-                Try again
+                <RefreshCw className={`w-4 h-4 mr-2 ${isRefreshing ? 'animate-spin' : ''}`} />
+                Refresh
               </button>
             </div>
           </div>
         </div>
-      )}
 
-      {/* View Toggle */}
-      <div className="mb-6">
-        <div className="flex border-b border-gray-200">
-          <button
-            className={`py-3 px-6 font-medium text-sm border-b-2 transition-colors ${
-              viewType === "licensee"
-                ? "border-purple-600 text-purple-600"
-                : "border-transparent text-gray-500 hover:text-gray-700"
-            }`}
-            onClick={() => setViewType("licensee")}
-          >
-            Licenses I Hold ({viewType === "licensee" ? filteredLicenses.length : "..."})
-          </button>
-          <button
-            className={`py-3 px-6 font-medium text-sm border-b-2 transition-colors ${
-              viewType === "licensor"
-                ? "border-purple-600 text-purple-600"
-                : "border-transparent text-gray-500 hover:text-gray-700"
-            }`}
-            onClick={() => setViewType("licensor")}
-          >
-            Licenses I Granted ({viewType === "licensor" ? filteredLicenses.length : "..."})
-          </button>
-        </div>
-      </div>
-
-      {/* Filters and Search */}
-      <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6 mb-6">
-        <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
-          <div className="md:col-span-2">
-            <div className="relative">
-              <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-5 h-5" />
-              <input
-                type="text"
-                placeholder="Search by artwork, token ID, or address..."
-                className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-              />
+        {/* Error Message */}
+        {error && (
+          <div className="mb-6 bg-red-50 border border-red-200 rounded-lg p-4">
+            <div className="flex items-start">
+              <AlertTriangle className="w-5 h-5 text-red-400 mt-0.5 mr-3" />
+              <div>
+                <p className="text-red-800">{error}</p>
+                <button
+                  onClick={handleRefresh}
+                  className="mt-2 text-sm text-red-600 hover:text-red-800 underline"
+                >
+                  Try again
+                </button>
+              </div>
             </div>
           </div>
-          
-          <div>
-            <select
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500"
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-            >
-              <option value="all">All Statuses</option>
-              <option value="active">Active</option>
-              <option value="expired">Expired</option>
-              <option value="revoked">Revoked</option>
-            </select>
-          </div>
-          
-          <div>
-            <select
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500"
-              value={typeFilter}
-              onChange={(e) => setTypeFilter(e.target.value)}
-            >
-              <option value="all">All Types</option>
-              <option value="LINK_ONLY">Link Only</option>
-              <option value="ACCESS_WITH_WM">With Watermark</option>
-              <option value="FULL_ACCESS">Full Access</option>
-            </select>
-          </div>
+        )}
 
-          <div>
-            <select
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500"
-              value={paymentMethodFilter}
-              onChange={(e) => setPaymentMethodFilter(e.target.value)}
+        {/* View Toggle */}
+        <div className="mb-6">
+          <div className="flex border-b border-gray-200">
+            <button
+              className={`py-3 px-6 font-medium text-sm border-b-2 transition-colors ${viewType === "licensee"
+                ? "border-purple-600 text-purple-600"
+                : "border-transparent text-gray-500 hover:text-gray-700"
+                }`}
+              onClick={() => setViewType("licensee")}
             >
-              <option value="all">All Payments</option>
-              <option value="crypto">Crypto</option>
-              <option value="paypal">PayPal</option>
-            </select>
+              Licenses I Hold ({viewType === "licensee" ? filteredLicenses.length : "..."})
+            </button>
+            <button
+              className={`py-3 px-6 font-medium text-sm border-b-2 transition-colors ${viewType === "licensor"
+                ? "border-purple-600 text-purple-600"
+                : "border-transparent text-gray-500 hover:text-gray-700"
+                }`}
+              onClick={() => setViewType("licensor")}
+            >
+              Licenses I Granted ({viewType === "licensor" ? filteredLicenses.length : "..."})
+            </button>
           </div>
         </div>
-      </div>
 
-      {/* Licenses Table */}
+        {/* Filters and Search */}
+        <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6 mb-6">
+          <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
+            <div className="md:col-span-2">
+              <div className="relative">
+                <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-5 h-5" />
+                <input
+                  type="text"
+                  placeholder="Search by artwork, token ID, or address..."
+                  className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500"
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div>
+              <select
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500"
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+              >
+                <option value="all">All Statuses</option>
+                <option value="active">Active</option>
+                <option value="expired">Expired</option>
+                <option value="revoked">Revoked</option>
+              </select>
+            </div>
+
+            <div>
+              <select
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500"
+                value={typeFilter}
+                onChange={(e) => setTypeFilter(e.target.value)}
+              >
+                <option value="all">All Types</option>
+                <option value="LINK_ONLY">Link Only</option>
+                <option value="ACCESS_WITH_WM">With Watermark</option>
+                <option value="FULL_ACCESS">Full Access</option>
+              </select>
+            </div>
+
+            <div>
+              <select
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500"
+                value={paymentMethodFilter}
+                onChange={(e) => setPaymentMethodFilter(e.target.value)}
+              >
+                <option value="all">All Payments</option>
+                <option value="crypto">Crypto</option>
+                <option value="paypal">PayPal</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        {/* Licenses Table */}
         <div className="bg-white rounded-lg shadow-sm border border-gray-200">
           {filteredLicenses.length === 0 ? (
             <div className="text-center py-12">
               <FileText className="w-12 h-12 text-gray-400 mx-auto mb-4" />
               <p className="text-gray-500 mb-2">
-                {licenses.length === 0 
-                  ? `No licenses found as ${viewType}` 
+                {licenses.length === 0
+                  ? `No licenses found as ${viewType}`
                   : "No licenses match your filters"}
               </p>
               <p className="text-gray-400 text-sm">
-                {licenses.length === 0 
-                  ? (viewType === "licensee" 
-                     ? "You haven't purchased any licenses yet" 
-                     : "You haven't received any license purchases yet")
+                {licenses.length === 0
+                  ? (viewType === "licensee"
+                    ? "You haven't purchased any licenses yet"
+                    : "You haven't received any license purchases yet")
                   : "Try adjusting your search or filters"}
               </p>
               {licenses.length === 0 && (
@@ -579,247 +855,247 @@ const Licenses = () => {
                 </div>
               )}
             </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-gray-200">
-              <thead className="bg-gray-50">
-                <tr>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    License ID
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Artwork
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    {viewType === "licensee" ? "Owner" : "Buyer"}
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Type
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Payment
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Purchased
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Duration
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Amount
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Status
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Actions
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="bg-white divide-y divide-gray-200">
-                {filteredLicenses.map((license) => {
-                  const licenseId = license.license_id;
-                  const tokenId = license.token_id;
-                  const licenseeAddress = license.buyer_address || license.licensee_address;
-                  const licensorAddress = license.owner_address || license.licensor_address;
-                  const isPaypal = license.payment_method === "paypal";
-                  const ownerEmail = license.owner_email; // ✅ Owner email for PayPal licenses
-                  const buyerEmail = license.buyer_email; // ✅ Buyer email for PayPal licenses
-                  
-                  // ✅ Debug logging
-                  if (isPaypal && viewType === "licensee" && !ownerEmail) {
-                    console.warn(`⚠️ PayPal license ${licenseId} missing owner_email:`, {
-                      license_id: licenseId,
-                      token_id: tokenId,
-                      payment_method: license.payment_method,
-                      owner_id: license.owner_id,
-                      owner_email: ownerEmail,
-                      full_license: license
-                    });
-                  }
-                  
-                  const artworkTitle = license.artwork?.title || `Token #${tokenId}`;
-                  const typeDisplay = getLicenseTypeDisplay(license.license_type);
-                  const statusDisplay = getStatusDisplay(license);
-                  const paymentDisplay = getPaymentMethodDisplay(license.payment_method || 'crypto');
-                  const timeRemaining = calculateTimeRemaining(license.end_date);
-                  const duration = license.duration_days || 30;
-                  
-                  // ✅ Determine what to display in the Owner/Buyer column
-                  let ownerDisplay = "Unknown";
-                  if (viewType === "licensee") {
-                    // Showing licenses I hold - display the licensor (owner/seller)
-                    if (isPaypal && ownerEmail) {
-                      ownerDisplay = ownerEmail;
-                    } else if (licensorAddress) {
-                      ownerDisplay = formatAddress(licensorAddress);
-                    } else if (isPaypal) {
-                      // ✅ Fallback: Try to show owner_id if email not available
-                      ownerDisplay = license.owner_id ? `Owner ID: ${license.owner_id}` : "Unknown Owner";
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="min-w-full divide-y divide-gray-200">
+                <thead className="bg-gray-50">
+                  <tr>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      License ID
+                    </th>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      Artwork
+                    </th>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      {viewType === "licensee" ? "Owner" : "Buyer"}
+                    </th>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      Type
+                    </th>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      Payment
+                    </th>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      Purchased
+                    </th>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      Duration
+                    </th>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      Amount
+                    </th>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      Status
+                    </th>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      Actions
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="bg-white divide-y divide-gray-200">
+                  {filteredLicenses.map((license) => {
+                    const licenseId = license.license_id;
+                    const tokenId = license.token_id;
+                    const licenseeAddress = license.buyer_address || license.licensee_address;
+                    const licensorAddress = license.owner_address || license.licensor_address;
+                    const isPaypal = license.payment_method === "paypal";
+                    const ownerEmail = license.owner_email; // ✅ Owner email for PayPal licenses
+                    const buyerEmail = license.buyer_email; // ✅ Buyer email for PayPal licenses
+
+                    // ✅ Debug logging
+                    if (isPaypal && viewType === "licensee" && !ownerEmail) {
+                      console.warn(`⚠️ PayPal license ${licenseId} missing owner_email:`, {
+                        license_id: licenseId,
+                        token_id: tokenId,
+                        payment_method: license.payment_method,
+                        owner_id: license.owner_id,
+                        owner_email: ownerEmail,
+                        full_license: license
+                      });
                     }
-                  } else {
-                    // Showing licenses I granted - display the licensee (buyer)
-                    if (isPaypal && buyerEmail) {
-                      ownerDisplay = buyerEmail; // ✅ Show buyer email for PayPal licenses
-                    } else if (licenseeAddress) {
-                      ownerDisplay = formatAddress(licenseeAddress);
-                    } else if (isPaypal) {
-                      // ✅ Fallback: Try to show buyer_id if email not available
-                      ownerDisplay = license.buyer_id ? `Buyer ID: ${license.buyer_id}` : "Unknown Buyer";
+
+                    const artworkTitle = license.artwork?.title || `Token #${tokenId}`;
+                    const typeDisplay = getLicenseTypeDisplay(license.license_type);
+                    const statusDisplay = getStatusDisplay(license);
+                    const paymentDisplay = getPaymentMethodDisplay(license.payment_method || 'crypto');
+                    const timeRemaining = calculateTimeRemaining(license.end_date);
+                    const duration = license.duration_days || 30;
+
+                    // ✅ Determine what to display in the Owner/Buyer column
+                    let ownerDisplay = "Unknown";
+                    if (viewType === "licensee") {
+                      // Showing licenses I hold - display the licensor (owner/seller)
+                      if (isPaypal && ownerEmail) {
+                        ownerDisplay = ownerEmail;
+                      } else if (licensorAddress) {
+                        ownerDisplay = formatAddress(licensorAddress);
+                      } else if (isPaypal) {
+                        // ✅ Fallback: Try to show owner_id if email not available
+                        ownerDisplay = license.owner_id ? `Owner ID: ${license.owner_id}` : "Unknown Owner";
+                      }
+                    } else {
+                      // Showing licenses I granted - display the licensee (buyer)
+                      if (isPaypal && buyerEmail) {
+                        ownerDisplay = buyerEmail; // ✅ Show buyer email for PayPal licenses
+                      } else if (licenseeAddress) {
+                        ownerDisplay = formatAddress(licenseeAddress);
+                      } else if (isPaypal) {
+                        // ✅ Fallback: Try to show buyer_id if email not available
+                        ownerDisplay = license.buyer_id ? `Buyer ID: ${license.buyer_id}` : "Unknown Buyer";
+                      }
                     }
-                  }
-                  
-                  return (
-                    <tr key={licenseId} className="hover:bg-gray-50">
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        <div className="text-sm font-mono text-gray-900">
-                          #{licenseId}
-                        </div>
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        <div className="flex items-center">
-                          <div className="flex-shrink-0 h-10 w-10 bg-purple-100 rounded-lg flex items-center justify-center">
-                            <span className="text-purple-800 font-medium text-xs">
-                              #{tokenId}
-                            </span>
+
+                    return (
+                      <tr key={licenseId} className="hover:bg-gray-50">
+                        <td className="px-6 py-4 whitespace-nowrap">
+                          <div className="text-sm font-mono text-gray-900">
+                            #{licenseId}
                           </div>
-                          <div className="ml-4">
-                            <div className="text-sm font-medium text-gray-900">
-                              {artworkTitle}
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap">
+                          <div className="flex items-center">
+                            <div className="flex-shrink-0 h-10 w-10 bg-purple-100 rounded-lg flex items-center justify-center">
+                              <span className="text-purple-800 font-medium text-xs">
+                                #{tokenId}
+                              </span>
                             </div>
-                            <div className="text-sm text-gray-500">
-                              Token #{tokenId}
+                            <div className="ml-4">
+                              <div className="text-sm font-medium text-gray-900">
+                                {artworkTitle}
+                              </div>
+                              <div className="text-sm text-gray-500">
+                                Token #{tokenId}
+                              </div>
                             </div>
                           </div>
-                        </div>
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        <div className="text-sm text-gray-900 font-mono">
-                          {ownerDisplay}
-                        </div>
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        <span className={`px-2 py-1 text-xs rounded-full ${typeDisplay.color}`}>
-                          {typeDisplay.label}
-                        </span>
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        <span className={`px-2 py-1 text-xs rounded-full flex items-center space-x-1 ${paymentDisplay.color}`}>
-                          {React.createElement(paymentDisplay.icon, { className: "w-3 h-3" })}
-                          <span>{paymentDisplay.label}</span>
-                        </span>
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                        {license.purchase_time ? formatDate(license.purchase_time) : 
-                         license.created_at ? formatDate(license.created_at) : 'N/A'}
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                        <div className="flex flex-col">
-                          <span className="font-medium">{duration} days</span>
-                          {timeRemaining && (
-                            timeRemaining.expired ? (
-                              <span className="text-red-600 text-xs">Expired</span>
-                            ) : timeRemaining.days < 7 ? (
-                              <span className="text-orange-600 text-xs">
-                                {timeRemaining.days}d {timeRemaining.hours}h left
-                              </span>
-                            ) : (
-                              <span className="text-gray-500 text-xs">
-                                {timeRemaining.days} days left
-                              </span>
-                            )
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                        {formatAmount(license)}
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        <span className={`px-2 py-1 text-xs rounded-full ${statusDisplay.color} flex items-center space-x-1`}>
-                          {React.createElement(statusDisplay.icon, { className: "w-3 h-3" })}
-                          <span>{statusDisplay.label}</span>
-                        </span>
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
-                        <div className="flex space-x-2">
-                          {/* View Details */}
-                          <button
-                            onClick={() => handleViewLicense(license)}
-                            className="text-blue-600 hover:text-blue-900"
-                            title="View License Details"
-                          >
-                            <Eye className="w-4 h-4" />
-                          </button>
-                          
-                          {/* Get Blockchain Info (only for crypto licenses) */}
-                          {(license.payment_method === 'crypto' || !license.payment_method) && (
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap">
+                          <div className="text-sm text-gray-900 font-mono">
+                            {ownerDisplay}
+                          </div>
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap">
+                          <span className={`px-2 py-1 text-xs rounded-full ${typeDisplay.color}`}>
+                            {typeDisplay.label}
+                          </span>
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap">
+                          <span className={`px-2 py-1 text-xs rounded-full flex items-center space-x-1 ${paymentDisplay.color}`}>
+                            {React.createElement(paymentDisplay.icon, { className: "w-3 h-3" })}
+                            <span>{paymentDisplay.label}</span>
+                          </span>
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                          {license.purchase_time ? formatDate(license.purchase_time) :
+                            license.created_at ? formatDate(license.created_at) : 'N/A'}
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                          <div className="flex flex-col">
+                            <span className="font-medium">{duration} days</span>
+                            {timeRemaining && (
+                              timeRemaining.expired ? (
+                                <span className="text-red-600 text-xs">Expired</span>
+                              ) : timeRemaining.days < 7 ? (
+                                <span className="text-orange-600 text-xs">
+                                  {timeRemaining.days}d {timeRemaining.hours}h left
+                                </span>
+                              ) : (
+                                <span className="text-gray-500 text-xs">
+                                  {timeRemaining.days} days left
+                                </span>
+                              )
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                          {formatAmount(license)}
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap">
+                          <span className={`px-2 py-1 text-xs rounded-full ${statusDisplay.color} flex items-center space-x-1`}>
+                            {React.createElement(statusDisplay.icon, { className: "w-3 h-3" })}
+                            <span>{statusDisplay.label}</span>
+                          </span>
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
+                          <div className="flex space-x-2">
+                            {/* View Details */}
                             <button
-                              onClick={() => handleGetBlockchainInfo(licenseId)}
-                              className="text-green-600 hover:text-green-900"
-                              title="Get Blockchain Info"
+                              onClick={() => handleViewLicense(license)}
+                              className="text-blue-600 hover:text-blue-900"
+                              title="View License Details"
                             >
-                              <ExternalLink className="w-4 h-4" />
+                              <Eye className="w-4 h-4" />
                             </button>
-                          )}
-                          
-                          {/* Revoke License (only for licensor view and active licenses) */}
-                          {viewType === "licensor" && statusDisplay.label === "Active" && (
-                            <button
-                              onClick={() => handleRevokeLicense(licenseId)}
-                              disabled={!isCorrectNetwork && UserIdentifier.hasWalletAddress(user) && isWalletConnected}
-                              className={`${
-                                (!isCorrectNetwork && UserIdentifier.hasWalletAddress(user) && isWalletConnected)
+
+                            {/* Get Blockchain Info (only for crypto licenses) */}
+                            {(license.payment_method === 'crypto' || !license.payment_method) && (
+                              <button
+                                onClick={() => handleGetBlockchainInfo(licenseId)}
+                                className="text-green-600 hover:text-green-900"
+                                title="Get Blockchain Info"
+                              >
+                                <ExternalLink className="w-4 h-4" />
+                              </button>
+                            )}
+
+                            {/* Revoke License (only for licensor view and active licenses) */}
+                            {viewType === "licensor" && statusDisplay.label === "Active" && (
+                              <button
+                                onClick={() => handleRevokeLicense(licenseId)}
+                                disabled={!isCorrectNetwork && UserIdentifier.hasWalletAddress(user) && isWalletConnected}
+                                className={`${(!isCorrectNetwork && UserIdentifier.hasWalletAddress(user) && isWalletConnected)
                                   ? "text-gray-400 cursor-not-allowed"
                                   : "text-red-600 hover:text-red-900"
-                              }`}
-                              title={(!isCorrectNetwork && UserIdentifier.hasWalletAddress(user) && isWalletConnected) ? "Switch to Sepolia testnet" : "Revoke License"}
-                            >
-                              <XCircle className="w-4 h-4" />
-                            </button>
-                          )}
-                          
-                          {/* Status Icons */}
-                          {statusDisplay.label === "Active" && (
-                            <span className="text-green-600" title="License is active">
-                              <CheckCircle className="w-4 h-4" />
-                            </span>
-                          )}
-                          {statusDisplay.label === "Expired" && (
-                            <span className="text-orange-600" title="License has expired">
-                              <Clock className="w-4 h-4" />
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+                                  }`}
+                                title={(!isCorrectNetwork && UserIdentifier.hasWalletAddress(user) && isWalletConnected) ? "Switch to Sepolia testnet" : "Revoke License"}
+                              >
+                                <XCircle className="w-4 h-4" />
+                              </button>
+                            )}
 
-      {/* Info Panel */}
-      <div className="mt-8 bg-blue-50 border border-blue-200 rounded-lg p-6">
-        <div className="flex items-start">
-          <Info className="w-6 h-6 text-blue-600 mt-0.5 mr-3" />
-          <div>
-            <h4 className="text-lg font-semibold text-blue-900 mb-2">License System</h4>
-            <p className="text-blue-800 mb-2">
-              License system with flexible payment options and 30-day duration.
-            </p>
-            <ul className="text-sm text-blue-700 space-y-1">
-              <li>• <strong>Crypto Payments:</strong> Direct blockchain transactions with MetaMask</li>
-              <li>• <strong>PayPal Payments:</strong> Traditional payment processing</li>
-              <li>• <strong>Link Only:</strong> Basic access to artwork link</li>
-              <li>• <strong>Access with Watermark:</strong> Full access with watermark protection</li>
-              <li>• <strong>Full Access:</strong> Complete access without restrictions</li>
-              <li>• All licenses are valid for 30 days from purchase</li>
-              <li>• Licenses expire automatically after duration period</li>
-              <li>• Artwork owners can manually revoke licenses anytime</li>
-              <li>• Crypto license data is stored permanently on the blockchain</li>
-            </ul>
+                            {/* Status Icons */}
+                            {statusDisplay.label === "Active" && (
+                              <span className="text-green-600" title="License is active">
+                                <CheckCircle className="w-4 h-4" />
+                              </span>
+                            )}
+                            {statusDisplay.label === "Expired" && (
+                              <span className="text-orange-600" title="License has expired">
+                                <Clock className="w-4 h-4" />
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+        {/* Info Panel */}
+        <div className="mt-8 bg-blue-50 border border-blue-200 rounded-lg p-6">
+          <div className="flex items-start">
+            <Info className="w-6 h-6 text-blue-600 mt-0.5 mr-3" />
+            <div>
+              <h4 className="text-lg font-semibold text-blue-900 mb-2">License System</h4>
+              <p className="text-blue-800 mb-2">
+                License system with flexible payment options and 30-day duration.
+              </p>
+              <ul className="text-sm text-blue-700 space-y-1">
+                <li>• <strong>Crypto Payments:</strong> Direct blockchain transactions with MetaMask</li>
+                <li>• <strong>PayPal Payments:</strong> Traditional payment processing</li>
+                <li>• <strong>Link Only:</strong> Basic access to artwork link</li>
+                <li>• <strong>Access with Watermark:</strong> Full access with watermark protection</li>
+                <li>• <strong>Full Access:</strong> Complete access without restrictions</li>
+                <li>• All licenses are valid for 30 days from purchase</li>
+                <li>• Licenses expire automatically after duration period</li>
+                <li>• Artwork owners can manually revoke licenses anytime</li>
+                <li>• Crypto license data is stored permanently on the blockchain</li>
+              </ul>
+            </div>
           </div>
         </div>
       </div>

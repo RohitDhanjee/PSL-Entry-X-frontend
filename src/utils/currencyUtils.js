@@ -11,7 +11,24 @@ export class CurrencyConverter {
   }
   
   static formatEth(ethAmount) {
-    return `${parseFloat(ethAmount).toFixed(4)} ETH`;
+    const amount = parseFloat(ethAmount);
+    
+    if (isNaN(amount) || amount === 0) {
+      return "0 ETH";
+    }
+    
+    // ✅ Use enough precision for small amounts, then remove trailing zeros
+    let formatted;
+    if (amount < 0.001) {
+      formatted = amount.toFixed(6);
+    } else if (amount < 0.01) {
+      formatted = amount.toFixed(5);
+    } else {
+      formatted = amount.toFixed(4);
+    }
+    
+    // Remove trailing zeros (e.g., "0.000900" -> "0.0009", "0.000180" -> "0.00018")
+    return `${parseFloat(formatted)} ETH`;
   }
   
   static formatUsd(usdAmount) {

@@ -1423,6 +1423,15 @@ export const licensesAPI = {
       throw handleApiError(error, `Revoke license ${licenseId}`);
     }
   },
+  // Confirm revoke after blockchain transaction
+  confirmRevoke: async (licenseId, confirmationData) => {
+    try {
+      const response = await api.post(`/license/${licenseId}/revoke/confirm`, confirmationData);
+      return response.data;
+    } catch (error) {
+      throw handleApiError(error, `Confirm revoke license ${licenseId}`);
+    }
+  },
 
   getByUser: async (userAddress, params = {}) => {
     try {

@@ -538,7 +538,7 @@ export const Web3Provider = ({ children }) => {
       const timeoutPromise = new Promise((_, reject) =>
         setTimeout(
           () => reject(new Error("Transaction submission timeout")),
-          120000
+          300000
         )
       );
 

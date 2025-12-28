@@ -73,6 +73,7 @@ const ArtworkDetail = () => {
   const [artwork, setArtwork] = useState(null);
   const [licenses, setLicenses] = useState([]);
   const [activeTab, setActiveTab] = useState("details");
+  const [blockchainInfo, setBlockchainInfo] = useState(null);
 
   // ✅ Get user identifier with fallback to JWT token (for better reliability)
   const getUserIdentifierWithFallback = () => {
@@ -105,19 +106,31 @@ const ArtworkDetail = () => {
   const hasWallet = user ? UserIdentifier.hasWalletAddress(user) : false;
   const hasPayPal = user ? UserIdentifier.hasPaymentMethod(user, "paypal") : false;
 
-  useEffect(() => {
-    const fetchArtworkData = async () => {
-      if (!tokenId) {
-        setIsLoading(false);
-        return;
-      }
+  // drmfrontend/src/pages/ArtworkDetail.jsx - Line 108-208
 
-      setIsLoading(true);
-      try {
-        // ✅ Fetch artwork details (always fetch fresh data to get latest owner_id)
-        const artworkResponse = await artworksAPI.getByTokenId(tokenId);
+useEffect(() => {
+  const fetchArtworkData = async () => {
+    if (!tokenId) {
+      setIsLoading(false);
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      // ✅ Fetch both artwork and blockchain data
+      const [artworkRes, blockchainRes] = await Promise.allSettled([
+        artworksAPI.getByTokenId(tokenId),
+        artworksAPI.getBlockchainInfo(tokenId),
+      ]);
+
+      let artworkData = null;
+      let blockchainData = null;
+
+      // Handle artwork data
+      if (artworkRes.status === "fulfilled") {
+        const artworkResponse = artworkRes.value;
         if (artworkResponse && artworkResponse.data) {
-          const artworkData = artworkResponse.data;
+          artworkData = artworkResponse.data;
           setArtwork(artworkData);
           
           // ✅ Log artwork ownership data for debugging
@@ -133,79 +146,86 @@ const ArtworkDetail = () => {
           console.error("Invalid artwork response:", artworkResponse);
           setArtwork(null);
         }
-
-        // Fetch licenses for this artwork
-        try {
-          // Ensure tokenId is an integer
-          const tokenIdInt = parseInt(tokenId, 10);
-          console.log(`🔍 Fetching licenses for artwork token_id: ${tokenIdInt} (original: ${tokenId}, type: ${typeof tokenId})`);
-          
-          const licensesResponse = await licensesAPI.getByArtwork(tokenIdInt);
-          console.log("📋 Raw licenses response:", licensesResponse);
-
-          // Handle different response structures
-          // axios automatically unwraps response.data, so we get the LicenseListResponse directly
-          let licensesData = [];
-          
-          // Check for direct licenses array (if response.data is already unwrapped)
-          if (licensesResponse?.licenses && Array.isArray(licensesResponse.licenses)) {
-            licensesData = licensesResponse.licenses;
-            console.log(`✅ Found licenses in response.licenses: ${licensesData.length} licenses`);
-          } 
-          // Check for nested data.licenses (if axios didn't unwrap)
-          else if (licensesResponse?.data?.licenses && Array.isArray(licensesResponse.data.licenses)) {
-            licensesData = licensesResponse.data.licenses;
-            console.log(`✅ Found licenses in response.data.licenses: ${licensesData.length} licenses`);
-          } 
-          // Check for direct array (if response is just an array)
-          else if (Array.isArray(licensesResponse?.data)) {
-            licensesData = licensesResponse.data;
-            console.log(`✅ Found licenses as direct array in response.data: ${licensesData.length} licenses`);
-          } 
-          // Check for nested data.data
-          else if (licensesResponse?.data?.data && Array.isArray(licensesResponse.data.data)) {
-            licensesData = licensesResponse.data.data;
-            console.log(`✅ Found licenses in response.data.data: ${licensesData.length} licenses`);
-          } 
-          // Check if response itself is an array
-          else if (Array.isArray(licensesResponse)) {
-            licensesData = licensesResponse;
-            console.log(`✅ Found licenses as direct array: ${licensesData.length} licenses`);
-          } 
-          else {
-            console.warn("⚠️ Unexpected licenses response structure:", {
-              response: licensesResponse,
-              data: licensesResponse?.data,
-              hasData: !!licensesResponse?.data,
-              dataType: typeof licensesResponse?.data,
-              keys: licensesResponse ? Object.keys(licensesResponse) : [],
-              dataKeys: licensesResponse?.data ? Object.keys(licensesResponse.data) : []
-            });
-          }
-
-          console.log(`✅ Final parsed ${licensesData.length} licenses for artwork ${tokenIdInt}:`, licensesData);
-          setLicenses(licensesData);
-        } catch (licenseError) {
-          console.error("❌ Error fetching licenses:", licenseError);
-          console.error("Error details:", {
-            message: licenseError?.message,
-            response: licenseError?.response?.data,
-            status: licenseError?.response?.status,
-            url: licenseError?.config?.url
-          });
-          setLicenses([]);
-        }
-      } catch (error) {
-        console.error("Error fetching artwork:", error);
-        toast.error("Failed to load artwork details");
+      } else {
+        console.error("❌ Failed to fetch artwork:", artworkRes.reason);
         setArtwork(null);
-      } finally {
-        setIsLoading(false);
       }
-    };
 
-    fetchArtworkData();
-  }, [tokenId, userIdentifier]); // ✅ Re-fetch when userIdentifier changes (after login/purchase)
+      // Handle blockchain data
+      if (blockchainRes.status === "fulfilled") {
+        blockchainData = blockchainRes.value;
+        console.log("✅ Blockchain data received:", blockchainData);
+
+        // Validate blockchain data before setting
+        if (
+          blockchainData.error ||
+          blockchainData.blockchain_status === "error"
+        ) {
+          console.warn("⚠️ Blockchain data has errors:", blockchainData.error);
+          setBlockchainInfo(blockchainData);
+        } else {
+          setBlockchainInfo(blockchainData);
+        }
+      } else {
+        console.warn("⚠️ Failed to fetch blockchain data:", blockchainRes.reason);
+        // ✅ Create fallback blockchain data from artwork
+        const fallbackBlockchainData = {
+          token_id: parseInt(tokenId),
+          owner: artworkData?.owner_address || artworkData?.owner_id || "Unknown",
+          creator: artworkData?.creator_address || artworkData?.creator_id || "Unknown",
+          royalty_percentage: artworkData?.royalty_percentage || 0,
+          metadata_uri: artworkData?.metadata_uri || "",
+          is_licensed: false,
+          blockchain_status: "fallback",
+          source: "database_fallback",
+        };
+        console.log("📦 Using fallback blockchain data:", fallbackBlockchainData);
+        setBlockchainInfo(fallbackBlockchainData);
+      }
+
+      // Fetch licenses for this artwork
+      try {
+        // Ensure tokenId is an integer
+        const tokenIdInt = parseInt(tokenId, 10);
+        console.log(`🔍 Fetching licenses for artwork token_id: ${tokenIdInt} (original: ${tokenId}, type: ${typeof tokenId})`);
+        
+        const licensesResponse = await licensesAPI.getByArtwork(tokenIdInt);
+        console.log("📋 Raw licenses response:", licensesResponse);
+
+        // Handle different response structures
+        let licensesData = [];
+        
+        if (licensesResponse?.licenses && Array.isArray(licensesResponse.licenses)) {
+          licensesData = licensesResponse.licenses;
+        } else if (licensesResponse?.data?.licenses && Array.isArray(licensesResponse.data.licenses)) {
+          licensesData = licensesResponse.data.licenses;
+        } else if (Array.isArray(licensesResponse?.data)) {
+          licensesData = licensesResponse.data;
+        } else if (licensesResponse?.data?.data && Array.isArray(licensesResponse.data.data)) {
+          licensesData = licensesResponse.data.data;
+        } else if (Array.isArray(licensesResponse)) {
+          licensesData = licensesResponse;
+        } else {
+          console.warn("⚠️ Unexpected licenses response structure:", licensesResponse);
+        }
+
+        console.log(`✅ Final parsed ${licensesData.length} licenses for artwork ${tokenIdInt}:`, licensesData);
+        setLicenses(licensesData);
+      } catch (licenseError) {
+        console.error("❌ Error fetching licenses:", licenseError);
+        setLicenses([]);
+      }
+    } catch (error) {
+      console.error("Error fetching artwork:", error);
+      toast.error("Failed to load artwork details");
+      setArtwork(null);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  fetchArtworkData();
+}, [tokenId, userIdentifier]); // ✅ Re-fetch when userIdentifier changes // ✅ Re-fetch when userIdentifier changes (after login/purchase)
 
   const copyToClipboard = (text) => {
     if (!text) {
@@ -708,8 +728,21 @@ const ArtworkDetail = () => {
                             </button>
                           )}
                         </div>
+
+
                         <p className="font-mono text-sm break-all text-gray-900">
-                          {artwork.owner_address || "N/A"}
+                          {(() => {
+                            // ✅ Priority: database owner_address > blockchain owner > owner_id > fallback
+                            if (artwork.owner_address) {
+                              return artwork.owner_address;
+                            } else if (blockchainInfo?.owner && blockchainInfo.owner !== "Unknown") {
+                              return blockchainInfo.owner;
+                            } else if (artwork.owner_id) {
+                              return artwork.owner_id;
+                            } else {
+                              return "N/A";
+                            }
+                          })()}
                         </p>
                         {isOwner && (
                           <p className="text-sm text-blue-600 font-medium mt-2">
