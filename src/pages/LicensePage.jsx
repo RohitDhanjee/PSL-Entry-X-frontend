@@ -971,8 +971,8 @@ const LicensePage = () => {
                     </div>
                     <div className="flex justify-between">
                       <span className="text-gray-600">Platform Fee:</span>
-                      <span className="font-mono text-orange-600">
-                        {formatPrice(selectedPriceInfo.platform_fee_eth)}
+                      <span className="font-mono text-blue-600">
+                        +{formatPrice(selectedPriceInfo.platform_fee_eth)}
                       </span>
                     </div>
                     <div className="border-t pt-2 mt-2">

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Card, Button, Input, message, Typography, Switch, Divider } from 'antd';
-import { Save, Settings, Wallet, CreditCard } from 'lucide-react';
+import { Save, Settings, Wallet, CreditCard, Pause, Play} from 'lucide-react';
 import axios from 'axios';
 import { baseURL } from '../../../utils/backend_url';
 // Optional: Import useSettings if you want the admin panel to update immediately via context
@@ -16,6 +16,9 @@ const AdminSettings = () => {
   
   const [loading, setLoading] = useState(false);
   const [fetching, setFetching] = useState(true);
+  const [pausing, setPausing] = useState(false);
+  const [unpausing, setUnpausing] = useState(false);
+  const [isPaused, setIsPaused] = useState(false);
 
   // Fetch current settings on load
   useEffect(() => {
@@ -66,6 +69,52 @@ const AdminSettings = () => {
     }
   };
 
+  const handlePause = async () => {
+    setPausing(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await axios.post(
+        `${baseURL}/artwork/admin/pause`,
+        {},
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      
+      if (res.data.success) {
+        setIsPaused(true);
+        message.success(res.data.message || "Contract paused successfully!");
+      }
+    } catch (err) {
+      console.error(err);
+      const errorMsg = err.response?.data?.detail || "Failed to pause contract";
+      message.error(errorMsg);
+    } finally {
+      setPausing(false);
+    }
+  };
+
+  const handleUnpause = async () => {
+    setUnpausing(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await axios.post(
+        `${baseURL}/artwork/admin/unpause`,
+        {},
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      
+      if (res.data.success) {
+        setIsPaused(false);
+        message.success(res.data.message || "Contract unpaused successfully!");
+      }
+    } catch (err) {
+      console.error(err);
+      const errorMsg = err.response?.data?.detail || "Failed to unpause contract";
+      message.error(errorMsg);
+    } finally {
+      setUnpausing(false);
+    }
+  };
+
   return (
     <div className="p-6">
       <div className="mb-6">
@@ -77,6 +126,58 @@ const AdminSettings = () => {
       </div>
 
       <div className="grid grid-cols-1 gap-6 max-w-3xl">
+        {/* Contract Control */}
+        <Card title="Contract Control" className="shadow-sm border-l-4 border-l-orange-500">
+          <div className="space-y-4">
+            {isPaused && (
+              <Alert
+                message="Contract is Paused"
+                description="All state-changing functions are currently disabled. Users cannot register artworks, make purchases, or grant licenses."
+                type="warning"
+                showIcon
+                className="mb-4"
+              />
+            )}
+            
+            <div>
+              <h4 className="font-semibold mb-2">Emergency Controls</h4>
+              <Text type="secondary" className="block mb-4">
+                Pause or unpause the smart contract in case of emergencies or security issues.
+              </Text>
+              
+              <div className="flex gap-3">
+                <Button
+                  type="default"
+                  danger
+                  icon={<Pause size={16} />}
+                  onClick={handlePause}
+                  loading={pausing}
+                  disabled={fetching || isPaused}
+                  size="large"
+                  className="min-w-[150px]"
+                >
+                  Pause Contract
+                </Button>
+                
+                <Button
+                  type="primary"
+                  icon={<Play size={16} />}
+                  onClick={handleUnpause}
+                  loading={unpausing}
+                  disabled={fetching || !isPaused}
+                  size="large"
+                  className="bg-green-600 hover:bg-green-700 min-w-[150px]"
+                >
+                  Unpause Contract
+                </Button>
+              </div>
+              
+              <Text type="secondary" className="block mt-3 text-xs">
+                ⚠️ Use with caution. Pausing will stop all new transactions on the contract.
+              </Text>
+            </div>
+          </div>
+        </Card>
         
         {/* Fee Configuration */}
         <Card title="Fee Configuration" className="shadow-sm">
