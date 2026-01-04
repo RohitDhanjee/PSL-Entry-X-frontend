@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { artworksAPI } from '../services/api';
 import LoadingSpinner from './common/LoadingSpinner';
@@ -9,9 +9,16 @@ const PayPalCallback = () => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const [status, setStatus] = useState('processing');
+  const hasProcessed = useRef(false); // ✅ Prevent duplicate processing
 
   useEffect(() => {
     const processPayment = async () => {
+      // ✅ Check if already processed
+      if (hasProcessed.current) {
+        console.log('⚠️ Payment already processed, skipping duplicate request');
+        return;
+      }
+
       try {
         const token = searchParams.get('token');
         const type = searchParams.get('type');
@@ -22,6 +29,9 @@ const PayPalCallback = () => {
           throw new Error('No payment token received');
         }
 
+        // ✅ Mark as processing
+        hasProcessed.current = true;
+
         const confirmation = await artworksAPI.confirmPaypalPayment({
           order_id: token,
           type: type,
@@ -31,7 +41,13 @@ const PayPalCallback = () => {
 
         if (confirmation.success) {
           setStatus('success');
-          toast.success(`Payment completed! ${type} has been processed.`);
+          
+          // ✅ Check if already processed (from backend response)
+          if (confirmation.already_processed) {
+            toast.success(`Payment already completed! ${type} has been processed.`);
+          } else {
+            toast.success(`Payment completed! ${type} has been processed.`);
+          }
 
           setTimeout(() => {
             switch (type) {
@@ -55,6 +71,12 @@ const PayPalCallback = () => {
       } catch (error) {
         console.error('Payment processing failed:', error);
         setStatus('error');
+        
+        // ✅ Reset flag on error so user can retry
+        if (error.response?.status !== 400) {
+          hasProcessed.current = false;
+        }
+        
         toast.error('Payment processing failed');
       }
     };
@@ -88,7 +110,7 @@ const PayPalCallback = () => {
             onClick={() => navigate(-1)}
             className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
           >
-            Go Back
+            <span className="text-white">Go Back</span>
           </button>
         )}
       </div>

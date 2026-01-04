@@ -360,12 +360,47 @@ const LicensesPage = () => {
                       <div className="text-xs text-gray-500 mb-1">
                         {activeTab === "purchased" ? "Owner" : "Buyer"}
                       </div>
-                      <div className="font-mono text-sm text-gray-900">
-                        {formatAddress(
-                          activeTab === "purchased"
-                            ? license.owner_address // ✅ Use actual DB field
-                            : license.buyer_address // ✅ Use actual DB field
-                        )}
+                      <div className="text-sm text-gray-900">
+                        {(() => {
+                          // ✅ For purchased licenses: Show owner info
+                          if (activeTab === "purchased") {
+                            // ✅ For off-chain (PayPal) licenses: ALWAYS show email (not ID)
+                            if (license.payment_method === "paypal" || !license.owner_address) {
+                              // ✅ Priority: Email > Name > ID (but prefer email)
+                              if (license.owner_email) {
+                                return license.owner_email;
+                              } else if (license.owner_name) {
+                                return license.owner_name;
+                              } else if (license.owner_id) {
+                                // ✅ Fallback: Show ID only if email/name not available
+                                return `${license.owner_id.substring(0, 8)}...`;
+                              } else {
+                                return "Unknown";
+                              }
+                            } else {
+                              // ✅ For on-chain licenses: Show wallet address
+                              return formatAddress(license.owner_address);
+                            }
+                          } else {
+                            // ✅ For sold licenses: Show buyer info
+                            if (license.payment_method === "paypal" || !license.buyer_address) {
+                              // ✅ Priority: Email > Name > ID (but prefer email)
+                              if (license.buyer_email) {
+                                return license.buyer_email;
+                              } else if (license.buyer_name) {
+                                return license.buyer_name;
+                              } else if (license.buyer_id) {
+                                // ✅ Fallback: Show ID only if email/name not available
+                                return `${license.buyer_id.substring(0, 8)}...`;
+                              } else {
+                                return "Unknown";
+                              }
+                            } else {
+                              // ✅ For on-chain licenses: Show wallet address
+                              return formatAddress(license.buyer_address);
+                            }
+                          }
+                        })()}
                       </div>
                     </div>
 

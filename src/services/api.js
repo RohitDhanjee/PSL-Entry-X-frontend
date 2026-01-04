@@ -1559,42 +1559,42 @@ export const licensesAPI = {
     }
   },
 
-  // DEPRECATED: Old grant methods
-  grant: async (data) => {
-    try {
-      const response = await api.post("/license/grant", data);
-      return response.data;
-    } catch (error) {
-      throw handleApiError(error, "Grant license");
-    }
-  },
+  // // DEPRECATED: Old grant methods
+  // grant: async (data) => {
+  //   try {
+  //     const response = await api.post("/license/grant", data);
+  //     return response.data;
+  //   } catch (error) {
+  //     throw handleApiError(error, "Grant license");
+  //   }
+  // },
 
-  grantWithDocument: async (licenseData) => {
-    try {
-      const formData = new FormData();
-      formData.append("token_id", licenseData.token_id.toString());
-      formData.append("licensee_address", licenseData.licensee_address);
-      formData.append(
-        "duration_days",
-        licenseData.duration_days?.toString() || "30"
-      );
-      formData.append("license_type", licenseData.license_type);
+  // grantWithDocument: async (licenseData) => {
+  //   try {
+  //     const formData = new FormData();
+  //     formData.append("token_id", licenseData.token_id.toString());
+  //     formData.append("licensee_address", licenseData.licensee_address);
+  //     formData.append(
+  //       "duration_days",
+  //       licenseData.duration_days?.toString() || "30"
+  //     );
+  //     formData.append("license_type", licenseData.license_type);
 
-      const response = await api.post(
-        "/license/grant-with-document",
-        formData,
-        {
-          headers: {
-            "Content-Type": "multipart/form-data",
-          },
-        }
-      );
+  //     const response = await api.post(
+  //       "/license/grant-with-document",
+  //       formData,
+  //       {
+  //         headers: {
+  //           "Content-Type": "multipart/form-data",
+  //         },
+  //       }
+  //     );
 
-      return response.data;
-    } catch (error) {
-      throw handleApiError(error, "Grant license with document");
-    }
-  },
+  //     return response.data;
+  //   } catch (error) {
+  //     throw handleApiError(error, "Grant license with document");
+  //   }
+  // },
 
   // ✅ Get pending license requests for owner
   getPendingRequests: async (params = {}) => {

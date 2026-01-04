@@ -302,23 +302,31 @@ const SalePage = () => {
     const isPrimarySale = creatorAddress && ownerAddress &&
       creatorAddress.toLowerCase() === ownerAddress.toLowerCase();
 
-    let platformFee = price * platformFeeRate;
+    //✅ DUAL PLATFORM FEE SYSTEM (same as on-chain)
+    const buyerPlatformFee = price * platformFeeRate;
+    const sellerPlatformFee = price * platformFeeRate;
+
+    // ✅ Buyer pays: Sale Price + Buyer Platform Fee
+    const buyerTotal = price + buyerPlatformFee;
+
     let royaltyAmount = 0;
     let sellerReceives = 0;
     let creatorRoyalty = 0;
 
     if (isPrimarySale) {
-      sellerReceives = price - platformFee;
+      sellerReceives = price - sellerPlatformFee;
       royaltyAmount = 0;
     } else {
       royaltyAmount = price * royaltyRate;
       creatorRoyalty = royaltyAmount;
-      sellerReceives = price - platformFee - royaltyAmount;
+      sellerReceives = price - sellerPlatformFee - royaltyAmount;
     }
 
     setSimulationResults({
       salePrice: price,
-      platformFee: platformFee,
+      buyerPlatformFee: buyerPlatformFee,
+      sellerPlatformFee: sellerPlatformFee,
+      buyerTotal: buyerTotal,
       royaltyAmount: royaltyAmount,
       creatorRoyalty: creatorRoyalty,
       sellerReceives: sellerReceives,
@@ -1268,8 +1276,8 @@ const SalePage = () => {
         const isOnChain = ArtworkStatus.isOnChainArtwork(artwork);
         return (
           <div className={`mb-6 rounded-lg p-4 ${isOnChain
-              ? "bg-blue-50 border border-blue-200"
-              : "bg-green-50 border border-green-200"
+            ? "bg-blue-50 border border-blue-200"
+            : "bg-green-50 border border-green-200"
             }`}>
             <div className="flex items-center">
               {isOnChain ? (
@@ -1452,24 +1460,27 @@ const SalePage = () => {
                 </div>
               )}
 
-              {/* Blockchain Status */}
-              <div className="flex justify-between items-center">
-                <span className="text-sm text-gray-500">Blockchain Status</span>
-                <span
-                  className={`text-sm px-2 py-1 rounded-full ${safeBlockchainInfo.blockchain_status === "full"
-                    ? "bg-green-100 text-green-800"
-                    : safeBlockchainInfo.blockchain_status === "partial"
-                      ? "bg-yellow-100 text-yellow-800"
-                      : "bg-red-100 text-red-800"
-                    }`}
-                >
-                  {safeBlockchainInfo.blockchain_status === "full"
-                    ? "Live"
-                    : safeBlockchainInfo.blockchain_status === "partial"
-                      ? "Partial"
-                      : "Fallback"}
-                </span>
-              </div>
+              
+              {/* Blockchain Status - Only show for on-chain artworks */}
+              {ArtworkStatus.isOnChainArtwork(artwork) && (
+                <div className="flex justify-between items-center">
+                  <span className="text-sm text-gray-500">Blockchain Status</span>
+                  <span
+                    className={`text-sm px-2 py-1 rounded-full ${safeBlockchainInfo.blockchain_status === "full"
+                      ? "bg-green-100 text-green-800"
+                      : safeBlockchainInfo.blockchain_status === "partial"
+                        ? "bg-yellow-100 text-yellow-800"
+                        : "bg-red-100 text-red-800"
+                      }`}
+                  >
+                    {safeBlockchainInfo.blockchain_status === "full"
+                      ? "Live"
+                      : safeBlockchainInfo.blockchain_status === "partial"
+                        ? "Partial"
+                        : "Fallback"}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -1565,20 +1576,15 @@ const SalePage = () => {
                           onChange={(e) => setPaymentMethod(e.target.value)}
                           className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-800 focus:border-blue-800"
                         >
-                          {/* Only show off-chain payment methods, exclude crypto */}
-                          {/* ✅ Check if PayPal is enabled by admin */}
-                          {enablePayPal && UserIdentifier.getAvailableOffChainPaymentMethods(user).includes("paypal") && (
+                          {/* ✅ For buyers: PayPal is always available if enabled by admin */}
+                          {/* Buyer doesn't need to be onboarded - direct checkout works */}
+                          {enablePayPal && (
                             <option value="paypal">PayPal</option>
                           )}
-                          {UserIdentifier.getAvailableOffChainPaymentMethods(user).length === 0 && (
+                          {!enablePayPal && (
                             <option value="">No payment methods available</option>
                           )}
                         </select>
-                        {UserIdentifier.getAvailableOffChainPaymentMethods(user).length === 0 && (
-                          <p className="text-sm text-red-600 mt-1">
-                            Please onboard a payment method (PayPal, etc.) in Settings to purchase off-chain artworks.
-                          </p>
-                        )}
                         <p className="text-sm text-gray-500 mt-1">
                           {paymentMethod === "paypal"
                             ? "Pay with PayPal - Direct checkout, no account needed"
@@ -1612,7 +1618,7 @@ const SalePage = () => {
                     <div className="flex justify-between">
                       <span className="text-gray-600">Platform Fee ({(platformFeeRate * 100).toFixed(2)}%):</span>
                       <span className="font-mono text-blue-600">
-                        +{formatSimValue(simulationResults.platformFee)}
+                        +{formatSimValue(simulationResults.buyerPlatformFee)}
                       </span>
                     </div>
                     {!simulationResults.isPrimarySale && simulationResults.royaltyAmount > 0 && (
@@ -1624,7 +1630,7 @@ const SalePage = () => {
                       <div className="flex justify-between font-semibold">
                         <span className="text-gray-900">Total Amount:</span>
                         <span className="font-mono text-green-600">
-                          {formatSimValue(simulationResults.salePrice + simulationResults.platformFee)}
+                          {formatSimValue(simulationResults.buyerTotal)}
                         </span>
                       </div>
                       <p className="text-xs text-gray-500 mt-1">
@@ -1665,7 +1671,7 @@ const SalePage = () => {
                           <span className="text-sm text-gray-600">Total Payment:</span>
                           <span className="text-sm font-mono font-semibold text-green-600">
                             {CurrencyConverter.formatEth(
-                              simulationResults.salePrice + simulationResults.platformFee
+                              simulationResults.buyerTotal
                             )}
                           </span>
                         </div>
@@ -1679,7 +1685,7 @@ const SalePage = () => {
                           <span className="text-sm font-medium text-gray-900">Total Required:</span>
                           <span className="text-sm font-mono font-semibold text-blue-600">
                             {CurrencyConverter.formatEth(
-                              (simulationResults.salePrice + simulationResults.platformFee) + gasEstimate
+                              (simulationResults.buyerTotal) + gasEstimate
                             )}
                           </span>
                         </div>
@@ -1716,7 +1722,7 @@ const SalePage = () => {
                     {(() => {
                       // ✅ Calculate total amount (Sale Price + Platform Fee)
                       const totalAmount = simulationResults
-                        ? (simulationResults.salePrice + simulationResults.platformFee)
+                        ? (simulationResults.buyerTotal)
                         : artwork.price;
 
                       return `Purchase Artwork for ${formatPrice(totalAmount)} (${paymentMethod === "crypto" ? "Crypto" : "PayPal"})`;

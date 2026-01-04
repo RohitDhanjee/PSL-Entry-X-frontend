@@ -436,7 +436,22 @@ const ArtworkCardItem = React.memo(({
             </button>
           ) : (
             <button
-            onClick={() => {
+            onClick={async () => {
+              // ✅ Check if user is onboarded for off-chain artworks
+              const isOnChain = ArtworkStatus.isOnChainArtwork(artwork);
+              
+              if (!isOnChain) {
+                // Check PayPal onboarding
+                const hasPayPal = UserIdentifier.hasPaymentMethod(user, "paypal");
+                
+                if (!hasPayPal) {
+                  toast.error("PayPal onboarding required to list artwork for sale");
+                  // Optionally redirect to settings
+                  navigate('/dashboard/settings');
+                  return;
+                }
+              }
+              
               console.log('🔵 List for Sale clicked!', artwork);
               onListForSale(artwork);
             }}

@@ -106,11 +106,25 @@ const LicensePage = () => {
               return;
             }
             
+            // ✅ Get user's onboarded payment methods (for multiple methods support)
             const availableOffChainMethods = UserIdentifier.getAvailableOffChainPaymentMethods(user);
-            if (availableOffChainMethods.includes("paypal") && enablePayPal) {
-              setPaymentMethod("paypal");
-            } else if (availableOffChainMethods.length > 0) {
-              setPaymentMethod(availableOffChainMethods[0]);
+            
+            // ✅ For buyers: PayPal is always available if enabled by admin (direct checkout)
+            // Other methods require onboarding
+            const paymentMethodsToShow = [];
+            if (enablePayPal) {
+              paymentMethodsToShow.push("paypal"); // Always available for buyers
+            }
+            // Add other onboarded methods (if any)
+            availableOffChainMethods.forEach(method => {
+              if (method !== "paypal" && !paymentMethodsToShow.includes(method)) {
+                paymentMethodsToShow.push(method);
+              }
+            });
+            
+            // Set default payment method
+            if (paymentMethodsToShow.length > 0) {
+              setPaymentMethod(paymentMethodsToShow[0]);
             } else {
               setPaymentMethod("paypal"); // Default fallback
             }
@@ -677,22 +691,49 @@ const LicensePage = () => {
               <p className="text-gray-600 mb-4">{artwork.description}</p>
             )}
 
-            <div className="space-y-3">
+<div className="space-y-3">
               <div className="flex justify-between items-center">
                 <span className="text-sm text-gray-500">Creator</span>
-                <span className="text-sm font-mono text-gray-900">
-                  {formatAddress(artwork?.creator_address)}
-                </span>
+                <div className="text-right">
+                  {/* ✅ For PayPal artworks, show name/email; for crypto, show address */}
+                  {!ArtworkStatus.isOnChainArtwork(artwork) && (artwork?.creator_name || artwork?.creator_email) ? (
+                    <div className="text-sm text-gray-900">
+                      {artwork.creator_name && <div className="font-medium">{artwork.creator_name}</div>}
+                      {artwork.creator_email && <div className="text-xs text-gray-500">{artwork.creator_email}</div>}
+                    </div>
+                  ) : (
+                    <span className="text-sm font-mono text-gray-900">
+                      {artwork?.creator_address
+                        ? formatAddress(artwork.creator_address)
+                        : artwork?.creator_id || "Unknown"}
+                    </span>
+                  )}
+                </div>
               </div>
 
               <div className="flex justify-between items-center">
                 <span className="text-sm text-gray-500">Current Owner</span>
-                <span className="text-sm font-mono text-gray-900">
-                  {formatAddress(artwork?.owner_address)}
-                  {isOwner && (
-                    <span className="ml-2 text-blue-600 text-xs">(You)</span>
+                <div className="text-right">
+                  {/* ✅ For PayPal artworks, show name/email; for crypto, show address */}
+                  {!ArtworkStatus.isOnChainArtwork(artwork) && (artwork?.owner_name || artwork?.owner_email) ? (
+                    <div className="text-sm text-gray-900">
+                      {artwork.owner_name && <div className="font-medium">{artwork.owner_name}</div>}
+                      {artwork.owner_email && <div className="text-xs text-gray-500">{artwork.owner_email}</div>}
+                      {isOwner && (
+                        <span className="ml-2 text-blue-600 text-xs">(You)</span>
+                      )}
+                    </div>
+                  ) : (
+                    <span className="text-sm font-mono text-gray-900">
+                      {artwork?.owner_address
+                        ? formatAddress(artwork.owner_address)
+                        : artwork?.owner_id || "Unknown"}
+                      {isOwner && (
+                        <span className="ml-2 text-blue-600 text-xs">(You)</span>
+                      )}
+                    </span>
                   )}
-                </span>
+                </div>
               </div>
 
               <div className="flex justify-between items-center">
@@ -880,23 +921,28 @@ const LicensePage = () => {
                           onChange={(e) => setPaymentMethod(e.target.value)}
                           className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-800 focus:border-blue-800"
                         >
-                          {/* Only show off-chain payment methods, exclude crypto */}
-                          {/* ✅ Check if PayPal is enabled by admin */}
-                          {enablePayPal && UserIdentifier.getAvailableOffChainPaymentMethods(user).includes("paypal") && (
+                          {/* ✅ Show PayPal if enabled by admin (buyer doesn't need onboarding) */}
+                          {enablePayPal && (
                             <option value="paypal">PayPal</option>
                           )}
-                          {UserIdentifier.getAvailableOffChainPaymentMethods(user).length === 0 && (
+                          {/* ✅ Show other onboarded payment methods (if any) */}
+                          {UserIdentifier.getAvailableOffChainPaymentMethods(user)
+                            .filter(method => method !== "paypal")
+                            .map(method => (
+                              <option key={method} value={method}>
+                                {method.charAt(0).toUpperCase() + method.slice(1)}
+                              </option>
+                            ))}
+                          {!enablePayPal && UserIdentifier.getAvailableOffChainPaymentMethods(user).length === 0 && (
                             <option value="">No payment methods available</option>
                           )}
                         </select>
-                        {UserIdentifier.getAvailableOffChainPaymentMethods(user).length === 0 && (
-                          <p className="text-sm text-red-600 mt-1">
-                            Please onboard a payment method (PayPal, etc.) in Settings to purchase licenses for off-chain artworks.
-                          </p>
-                        )}
+                        {/* ✅ Show message based on payment method */}
                         <p className="text-sm text-gray-500 mt-1">
                           {paymentMethod === "paypal"
-                            ? "Purchase license using PayPal (no crypto wallet needed)"
+                            ? "Pay with PayPal - Direct checkout, no account needed"
+                            : paymentMethod
+                            ? `Pay with ${paymentMethod.charAt(0).toUpperCase() + paymentMethod.slice(1)}`
                             : "Select a payment method"}
                         </p>
                       </div>
