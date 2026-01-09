@@ -6,7 +6,7 @@ import { Palette, ArrowRight, X, Wallet, Loader, Database } from 'lucide-react';
 import { UserIdentifier, CurrencyConverter, ArtworkStatus } from '../../../utils/currencyUtils';
 import LoadingSpinner from '../../../components/common/LoadingSpinner';
 import toast from 'react-hot-toast';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 
 // Simple in-memory cache with TTL (Time To Live)
 const artworksCache = new Map();
@@ -292,6 +292,11 @@ const ArtworkCardItem = React.memo(({
   formatPrice,
   imagePriority = false
 }) => {
+  // ✅ Add useAuth hook to get user
+  const { user } = useAuth();
+  // ✅ Add useNavigate hook for navigation
+  const navigate = useNavigate();
+
   // Memoize expensive calculations per artwork
   const formattedDate = useMemo(() => formatDate(artwork.created_at), [artwork.created_at, formatDate]);
   const formattedPriceValue = useMemo(() => formatPrice(artwork), [artwork, formatPrice]);
@@ -346,16 +351,16 @@ const ArtworkCardItem = React.memo(({
           <div className="flex flex-col items-end gap-1 ml-2">
             <span
               className={`px-2 py-1 text-xs rounded-full whitespace-nowrap ${artwork.is_licensed
-                  ? "bg-green-100 text-green-800"
-                  : "bg-gray-100 text-gray-800"
+                ? "bg-green-100 text-green-800"
+                : "bg-gray-100 text-gray-800"
                 }`}
             >
               {artwork.is_licensed ? "Licensed" : "Available"}
             </span>
             <span
               className={`px-2 py-1 text-xs rounded-full whitespace-nowrap ${isOnChain
-                  ? "bg-blue-100 text-blue-800"
-                  : "bg-green-100 text-green-800"
+                ? "bg-blue-100 text-blue-800"
+                : "bg-green-100 text-green-800"
                 }`}
             >
               {isOnChain ? 'On-chain' : 'Off-chain'}
@@ -436,25 +441,25 @@ const ArtworkCardItem = React.memo(({
             </button>
           ) : (
             <button
-            onClick={async () => {
-              // ✅ Check if user is onboarded for off-chain artworks
-              const isOnChain = ArtworkStatus.isOnChainArtwork(artwork);
-              
-              if (!isOnChain) {
-                // Check PayPal onboarding
-                const hasPayPal = UserIdentifier.hasPaymentMethod(user, "paypal");
-                
-                if (!hasPayPal) {
-                  toast.error("PayPal onboarding required to list artwork for sale");
-                  // Optionally redirect to settings
-                  navigate('/dashboard/settings');
-                  return;
+              onClick={async () => {
+                // ✅ Check if user is onboarded for off-chain artworks
+                const isOnChain = ArtworkStatus.isOnChainArtwork(artwork);
+
+                if (!isOnChain) {
+                  // Check PayPal onboarding
+                  const hasPayPal = UserIdentifier.hasPaymentMethod(user, "paypal");
+
+                  if (!hasPayPal) {
+                    toast.error("PayPal onboarding required to list artwork for sale");
+                    // Optionally redirect to settings
+                    navigate('/dashboard/settings');
+                    return;
+                  }
                 }
-              }
-              
-              console.log('🔵 List for Sale clicked!', artwork);
-              onListForSale(artwork);
-            }}
+
+                console.log('🔵 List for Sale clicked!', artwork);
+                onListForSale(artwork);
+              }}
               className="inline-flex items-center justify-center px-4 py-2 border border-transparent text-sm font-medium rounded-md text-white bg-blue-600 hover:bg-blue-700 w-full transition-colors"
             >
               <span className="text-white">List for Sale</span>
@@ -672,7 +677,7 @@ const MyArtworks = () => {
       } else if (response?.data?.artworks && Array.isArray(response.data.artworks)) {
         artworksData = response.data.artworks;
       }
-      
+
       console.log('🔍 Processed artworks data:', artworksData.length, 'artworks');
 
       if (Array.isArray(artworksData)) {
@@ -729,15 +734,15 @@ const MyArtworks = () => {
       return;
     }
 
-    if (userIdentifier && userIdentifier !== lastFetchedUserId.current ) {
+    if (userIdentifier && userIdentifier !== lastFetchedUserId.current) {
       fetchArtworks(true);
-    // ✅ FIXED: Add check to prevent re-fetching when already fetched
-} else if (userIdentifier && artworks.length === 0 && !isLoading && !isFetchingRef.current) {
-  // Only fetch if we haven't fetched for this user yet
-  if (userIdentifier !== lastFetchedUserId.current) {
-    fetchArtworks(true);
-  }
-} else if (!userIdentifier && isInitialMount.current) {
+      // ✅ FIXED: Add check to prevent re-fetching when already fetched
+    } else if (userIdentifier && artworks.length === 0 && !isLoading && !isFetchingRef.current) {
+      // Only fetch if we haven't fetched for this user yet
+      if (userIdentifier !== lastFetchedUserId.current) {
+        fetchArtworks(true);
+      }
+    } else if (!userIdentifier && isInitialMount.current) {
       const timeoutId = setTimeout(() => {
         const retryIdentifier = UserIdentifier.getUserIdentifier(user);
         if (retryIdentifier && retryIdentifier !== lastFetchedUserId.current) {
@@ -942,7 +947,7 @@ const MyArtworks = () => {
         </div>
       )}
 
-      {isLoading && isFetchingRef.current? (
+      {isLoading && isFetchingRef.current ? (
         <div className="flex justify-center p-12">
           <LoadingSpinner size="medium" />
         </div>
@@ -985,93 +990,93 @@ const MyArtworks = () => {
         </div>
       )}
 
-{resaleModalOpen && (
-  <div 
-    className="fixed inset-0 z-[9999] flex items-center justify-center bg-black bg-opacity-50"
-    style={{ zIndex: 9999 }}
-    onClick={(e) => {
-      if (e.target === e.currentTarget) {
-        setResaleModalOpen(false);
-      }
-    }}
-  >
-    <div 
-      className="bg-white rounded-lg p-6 w-full max-w-md mx-4 shadow-2xl"
-      onClick={(e) => e.stopPropagation()}
-    >
-      <div className="flex justify-between items-center mb-4">
-        <h3 className="text-lg font-bold">List Artwork for Resale</h3>
-        <button 
-          onClick={() => setResaleModalOpen(false)}
-          className="hover:bg-gray-100 rounded p-1"
+      {resaleModalOpen && (
+        <div
+          className="fixed inset-0 z-[9999] flex items-center justify-center bg-black bg-opacity-50"
+          style={{ zIndex: 9999 }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setResaleModalOpen(false);
+            }
+          }}
         >
-          <X className="w-6 h-6 text-gray-500" />
-        </button>
-      </div>
+          <div
+            className="bg-white rounded-lg p-6 w-full max-w-md mx-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex justify-between items-center mb-4">
+              <h3 className="text-lg font-bold">List Artwork for Resale</h3>
+              <button
+                onClick={() => setResaleModalOpen(false)}
+                className="hover:bg-gray-100 rounded p-1"
+              >
+                <X className="w-6 h-6 text-gray-500" />
+              </button>
+            </div>
 
-      {selectedArtwork && (
-        <div className="mb-4 p-3 bg-gray-50 rounded-md">
-          <p className="text-sm text-gray-600">
-            <span className="font-medium">Artwork:</span> {selectedArtwork.title || `#${selectedArtwork.token_id}`}
-          </p>
+            {selectedArtwork && (
+              <div className="mb-4 p-3 bg-gray-50 rounded-md">
+                <p className="text-sm text-gray-600">
+                  <span className="font-medium">Artwork:</span> {selectedArtwork.title || `#${selectedArtwork.token_id}`}
+                </p>
+              </div>
+            )}
+
+            <form onSubmit={handleListForSale}>
+              <div className="mb-4">
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Set Price (ETH)
+                </label>
+                <div className="relative">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                    <span className="text-gray-500 text-sm">Ξ</span>
+                  </div>
+                  <input
+                    type="number"
+                    step="0.0001"
+                    min="0"
+                    required
+                    className="block w-full pl-7 pr-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
+                    value={resalePrice}
+                    onChange={(e) => setResalePrice(e.target.value)}
+                    placeholder="0.0000"
+                    autoFocus
+                  />
+                </div>
+                {selectedArtwork?.price && (
+                  <p className="text-xs text-gray-500 mt-1">
+                    Previous price: {parseFloat(selectedArtwork.price).toFixed(4)} ETH
+                  </p>
+                )}
+              </div>
+
+              <div className="flex gap-3 mt-6">
+                <button
+                  type="button"
+                  onClick={() => setResaleModalOpen(false)}
+                  className="flex-1 py-2 px-4 border border-gray-300 rounded-md text-gray-700 hover:bg-gray-50 transition-colors font-medium"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmitting || !resalePrice || parseFloat(resalePrice) <= 0}
+                  className="flex-1 py-2 px-4 bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors font-medium"
+                >
+                  {isSubmitting ? (
+                    <>
+                      <Loader className="w-4 h-4 inline-block mr-2 animate-spin" />
+                      <span className="text-white">Listing...</span>
+                    </>
+                  ) : (
+                    <span className="text-white">Confirm Listing</span>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
-
-      <form onSubmit={handleListForSale}>
-        <div className="mb-4">
-          <label className="block text-sm font-medium text-gray-700 mb-1">
-            Set Price (ETH)
-          </label>
-          <div className="relative">
-            <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-              <span className="text-gray-500 text-sm">Ξ</span>
-            </div>
-            <input
-              type="number"
-              step="0.0001"
-              min="0"
-              required
-              className="block w-full pl-7 pr-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
-              value={resalePrice}
-              onChange={(e) => setResalePrice(e.target.value)}
-              placeholder="0.0000"
-              autoFocus
-            />
-          </div>
-          {selectedArtwork?.price && (
-            <p className="text-xs text-gray-500 mt-1">
-              Previous price: {parseFloat(selectedArtwork.price).toFixed(4)} ETH
-            </p>
-          )}
-        </div>
-
-        <div className="flex gap-3 mt-6">
-          <button
-            type="button"
-            onClick={() => setResaleModalOpen(false)}
-            className="flex-1 py-2 px-4 border border-gray-300 rounded-md text-gray-700 hover:bg-gray-50 transition-colors font-medium"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={isSubmitting || !resalePrice || parseFloat(resalePrice) <= 0}
-            className="flex-1 py-2 px-4 bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors font-medium"
-          >
-            {isSubmitting ? (
-              <>
-                <Loader className="w-4 h-4 inline-block mr-2 animate-spin" />
-                <span className="text-white">Listing...</span>
-              </>
-            ) : (
-              <span className="text-white">Confirm Listing</span>
-            )}
-          </button>
-        </div>
-      </form>
-    </div>
-  </div>
-)}
     </>
   );
 };

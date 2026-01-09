@@ -46,16 +46,16 @@ const isPayPalUser = () => {
 // Request interceptor to add auth token
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem("token");
-  console.log(
-    `API Request: ${config.method?.toUpperCase()} ${
-      config.url
-    } - Token: ${!!token}`
-  );
+  // console.log(
+  //   `API Request: ${config.method?.toUpperCase()} ${
+  //     config.url
+  //   } - Token: ${!!token}`
+  // );
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
-    console.log("API: Authorization header added");
+    // console.log("API: Authorization header added");
   } else {
-    console.warn("API: No token available for request");
+    // console.warn("API: No token available for request");
   }
   return config;
 });
@@ -63,7 +63,7 @@ api.interceptors.request.use((config) => {
 // Response interceptor for error handling
 api.interceptors.response.use(
   (response) => {
-    console.log(`✅ API Response: ${response.status} ${response.config.url}`);
+    // console.log(`✅ API Response: ${response.status} ${response.config.url}`);
     return response;
   },
   (error) => {
@@ -108,7 +108,7 @@ const handleApiError = (error, context = "API call") => {
         case 503:
           throw new Error(
             data.detail ||
-              "Blockchain service temporarily unavailable. Please try again later."
+            "Blockchain service temporarily unavailable. Please try again later."
           );
         case 400:
           if (data.detail?.includes("insufficient funds")) {
@@ -129,8 +129,8 @@ const handleApiError = (error, context = "API call") => {
         case 422:
           const errorMessages = Array.isArray(data.detail)
             ? data.detail
-                .map((err) => `${err.loc?.join(".")}: ${err.msg}`)
-                .join(", ")
+              .map((err) => `${err.loc?.join(".")}: ${err.msg}`)
+              .join(", ")
             : JSON.stringify(data.detail);
           throw new Error(`Transaction validation failed: ${errorMessages}`);
         case 500:
@@ -148,7 +148,7 @@ const handleApiError = (error, context = "API call") => {
         default:
           throw new Error(
             data.detail ||
-              `Blockchain error (${status}): ${data.message || "Unknown error"}`
+            `Blockchain error (${status}): ${data.message || "Unknown error"}`
           );
       }
     }
@@ -157,16 +157,16 @@ const handleApiError = (error, context = "API call") => {
     if (status === 422 && data.detail) {
       const errorMessages = Array.isArray(data.detail)
         ? data.detail
-            .map((err) => `${err.loc?.join(".")}: ${err.msg}`)
-            .join(", ")
+          .map((err) => `${err.loc?.join(".")}: ${err.msg}`)
+          .join(", ")
         : JSON.stringify(data.detail);
       throw new Error(`Validation failed: ${errorMessages}`);
     }
 
     throw new Error(
       data.detail ||
-        data.message ||
-        `${context} failed (${status}): Unknown error`
+      data.message ||
+      `${context} failed (${status}): Unknown error`
     );
   } else if (error.request) {
     if (isBlockchainError) {
@@ -201,51 +201,51 @@ export const authAPI = {
   login: async (data) => {
     try {
       console.log("API: Attempting login");
-      
+
       // Prepare login payload
       const loginPayload = {
         username: data.email || data.username,
         password: data.password,
       };
-      
+
       // ✅ NEW: Include OTP code if provided (for 2FA)
       if (data.otp_code) {
         loginPayload.otp_code = data.otp_code;
       }
-      
+
       const response = await api.post("/auth/login", loginPayload);
-      
+
       // Store token if provided (existing functionality)
       if (response.data.access_token) {
         localStorage.setItem("token", response.data.access_token);
       }
-      
+
       // Store user data if provided (existing functionality)
       if (response.data.user) {
         localStorage.setItem("userData", JSON.stringify(response.data.user));
       }
-      
+
       return response.data;
     } catch (error) {
       // ✅ NEW: Handle 2FA-specific errors
-      if (error.response?.status === 403 && 
-          error.response?.data?.detail === "2FA code required") {
+      if (error.response?.status === 403 &&
+        error.response?.data?.detail === "2FA code required") {
         // Re-throw with 2FA flag for frontend to handle
         const err = new Error("2FA code required");
         err.require2FA = true;
         err.response = error.response;
         throw err;
       }
-      
-      if (error.response?.status === 401 && 
-          error.response?.data?.detail === "Invalid 2FA code") {
+
+      if (error.response?.status === 401 &&
+        error.response?.data?.detail === "Invalid 2FA code") {
         // Re-throw with 2FA flag for frontend to handle
         const err = new Error("Invalid 2FA code");
         err.require2FA = true;
         err.response = error.response;
         throw err;
       }
-      
+
       // Existing error handling
       return handleApiError(error, "Login");
     }
@@ -360,22 +360,22 @@ export const authAPI = {
       .then((res) => res.data)
       .catch((error) => handleApiError(error, "Password reset")),
 
-// Update password (for logged-in users)
-updatePassword: (current_password, new_password) =>
-  api
-    .post("/auth/update-password", { current_password, new_password })
-    .then((res) => res.data)
-    .catch((error) => handleApiError(error, "Password update")),
+  // Update password (for logged-in users)
+  updatePassword: (current_password, new_password) =>
+    api
+      .post("/auth/update-password", { current_password, new_password })
+      .then((res) => res.data)
+      .catch((error) => handleApiError(error, "Password update")),
 
-// ============================================
-// ✅ GOOGLE OAUTH ENDPOINTS
-// ============================================
+  // ============================================
+  // ✅ GOOGLE OAUTH ENDPOINTS
+  // ============================================
 
-/**
- * Initiate Google OAuth login
- * Returns auth URL to redirect user to Google
- */
-googleLogin: async () => {
+  /**
+   * Initiate Google OAuth login
+   * Returns auth URL to redirect user to Google
+   */
+  googleLogin: async () => {
     try {
       const response = await api.get("/auth/google/login");
       return response.data;
@@ -432,7 +432,7 @@ googleLogin: async () => {
   },
 
 
- // ============================================
+  // ============================================
   // ✅ TWO-FACTOR AUTHENTICATION (2FA) ENDPOINTS
   // ============================================
 
@@ -440,7 +440,7 @@ googleLogin: async () => {
    * Enable 2FA for user account
    * Returns QR code and secret for authenticator app setup
    */
-    enable2FA: async () => {
+  enable2FA: async () => {
     try {
       const response = await api.post("/auth/2fa/enable");
       return response.data;
@@ -521,15 +521,15 @@ googleLogin: async () => {
   },
   // Set password for OAuth-only users
   setPassword: async (newPassword) => {
-  try {
-    const response = await api.post("/auth/set-password", {
-      new_password: newPassword,
-    });
-    return response.data;
-  } catch (error) {
-    handleApiError(error, "Set password");
-  }
-},
+    try {
+      const response = await api.post("/auth/set-password", {
+        new_password: newPassword,
+      });
+      return response.data;
+    } catch (error) {
+      handleApiError(error, "Set password");
+    }
+  },
 
   /**
    * Change password for logged-in user
@@ -544,7 +544,9 @@ googleLogin: async () => {
       return response.data;
     } catch (error) {
       handleApiError(error, "Change password");
-    }}};
+    }
+  }
+};
 
 
 
@@ -678,7 +680,7 @@ export const artworksAPI = {
       );
       return response.data;
     } catch (error) {
-      
+
       if (error.code === "ECONNABORTED") {
         console.error('❌ Register with image failed:', error);
         throw new Error(
@@ -710,11 +712,11 @@ export const artworksAPI = {
   getAll: async (params = {}) => {
     try {
       const response = await api.get("/artwork", { params });
-      
+
       // ✅ Handle multiple response formats - simplified
       const data = response.data;
       let artworks = [];
-      
+
       if (Array.isArray(data)) {
         artworks = data;
       } else if (data?.artworks) {
@@ -724,7 +726,7 @@ export const artworksAPI = {
       } else if (data?.results) {
         artworks = Array.isArray(data.results) ? data.results : [];
       }
-      
+
       return {
         data: artworks,
         artworks: artworks, // Also include for backward compatibility
@@ -1204,10 +1206,10 @@ const getDefaultCategories = (type) => {
   return type
     ? allCategories[type] || []
     : [
-        ...allCategories.medium,
-        ...allCategories.style,
-        ...allCategories.subject,
-      ];
+      ...allCategories.medium,
+      ...allCategories.style,
+      ...allCategories.subject,
+    ];
 };
 
 // Update your API services to match the new backend endpoints:
@@ -1453,9 +1455,8 @@ export const licensesAPI = {
         queryParams.append("size", params.size.toString());
       }
 
-      const url = `/license/user/${userIdentifier}${
-        queryParams.toString() ? "?" + queryParams.toString() : ""
-      }`;
+      const url = `/license/user/${userIdentifier}${queryParams.toString() ? "?" + queryParams.toString() : ""
+        }`;
       const response = await api.get(url);
 
       console.log("📄 Raw API response:", response.data);
@@ -1732,7 +1733,7 @@ export const chatbotAPI = {
       console.error("Chatbot API error:", error);
       throw new Error(
         error.response?.data?.detail ||
-          "Failed to get response from AI assistant"
+        "Failed to get response from AI assistant"
       );
     }
   },

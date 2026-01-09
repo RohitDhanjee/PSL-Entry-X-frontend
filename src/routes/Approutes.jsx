@@ -2,6 +2,7 @@ import React from 'react'
 import Navbar from '../components/Navbar'
 import Auth from '../pages/Auth'
 import PayPalCallback from '../components/PayPalCallback'
+import PaymentCancel from '../components/PaymentCancel'
 import { AuthProvider } from '../context/AuthContext'
 import { Web3Provider } from '../context/Web3Context'
 import { Routes, Route } from 'react-router-dom'
@@ -67,6 +68,7 @@ const AppRoutes = () => {
                     <Route path="artwork/:tokenId" element={<ArtworkDetail />} />
                     <Route path="/licenses" element={<LicensesPage />} />
                     <Route path="/payment/callback" element={<PayPalCallback />} />
+                    <Route path="/payment/cancel" element={<PaymentCancel />} />
                     <Route path="/onboard-success" element={<PayPalOnboardSuccess />} />
                     <Route path="/auth/callback" element={<OAuthCallback />} />
                     {/* <Route path="/settings" element={<Settings />} /> */}

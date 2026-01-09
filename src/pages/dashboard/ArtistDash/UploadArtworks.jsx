@@ -103,10 +103,10 @@ const dataURLtoFile = (dataurl, filename) => {
     const bstr = atob(arr[1]);
     let n = bstr.length;
     const u8arr = new Uint8Array(n);
-    while(n--){
-        u8arr[n] = bstr.charCodeAt(n);
+    while (n--) {
+      u8arr[n] = bstr.charCodeAt(n);
     }
-    return new File([u8arr], filename, {type:mime});
+    return new File([u8arr], filename, { type: mime });
   } catch (e) {
     console.error("Error restoring file:", e);
     return null;
@@ -204,15 +204,15 @@ const UploadArtworks = () => {
       description: "", // ✅ Ensure this is empty, not "Hand-painted artwork"
     },
   });
-// ✅ RESTORE DRAFT: Runs once on page load
+  // ✅ RESTORE DRAFT: Runs once on page load
   useEffect(() => {
     const savedDraft = localStorage.getItem('artwork_upload_draft');
-    
+
     if (savedDraft) {
       try {
         console.log("Found saved draft, restoring...");
         const parsed = JSON.parse(savedDraft);
-        
+
         // 1. Restore Price Mode FIRST (so the unit is correct)
         if (parsed.priceInputMode) {
           setPriceInputMode(parsed.priceInputMode);
@@ -221,7 +221,7 @@ const UploadArtworks = () => {
         // 2. Restore Text Fields
         setValue('title', parsed.title || '');
         setValue('description', parsed.description || '');
-        
+
         // FIX: Check if price is not null/undefined so 0 is preserved
         const savedPrice = (parsed.price !== undefined && parsed.price !== null) ? parsed.price : '';
         setValue('price', savedPrice);
@@ -230,15 +230,15 @@ const UploadArtworks = () => {
         setValue('medium_category', parsed.medium_category || '');
         setValue('style_category', parsed.style_category || '');
         setValue('subject_category', parsed.subject_category || '');
-        
+
         // 3. Restore Image & Preview
         if (parsed.imageBase64 && parsed.fileName) {
-           const file = dataURLtoFile(parsed.imageBase64, parsed.fileName);
-           if (file) {
-             setUploadedFile(file);
-             setValue('image', file, { shouldValidate: true }); 
-             setPreviewUrl(parsed.imageBase64);
-           }
+          const file = dataURLtoFile(parsed.imageBase64, parsed.fileName);
+          if (file) {
+            setUploadedFile(file);
+            setValue('image', file, { shouldValidate: true });
+            setPreviewUrl(parsed.imageBase64);
+          }
         }
 
         // 4. Restore Validation States
@@ -251,7 +251,7 @@ const UploadArtworks = () => {
 
       } catch (error) {
         console.error("Failed to restore draft:", error);
-        localStorage.removeItem('artwork_upload_draft'); 
+        localStorage.removeItem('artwork_upload_draft');
       }
     }
   }, []);
@@ -272,10 +272,10 @@ const UploadArtworks = () => {
 
     // Only save if there is at least a title or a file
     const currentValues = watch(); // Get all form values
-    
+
     if (currentValues.title || uploadedFile) {
       const draftData = {
-     // Form Values
+        // Form Values
         title: currentValues.title,
         description: currentValues.description,
         price: currentValues.price,
@@ -284,16 +284,16 @@ const UploadArtworks = () => {
         medium_category: currentValues.medium_category,
         style_category: currentValues.style_category,
         subject_category: currentValues.subject_category,
-     
-     // Image Data
-        imageBase64: previewUrl, 
+
+        // Image Data
+        imageBase64: previewUrl,
         fileName: uploadedFile ? uploadedFile.name : null,
 
-     // Check Results
+        // Check Results
         duplicateCheck: duplicateCheck,
         aiClassification: aiClassification,
         validationPassed: validationPassed
-   };
+      };
 
       try {
         localStorage.setItem('artwork_upload_draft', JSON.stringify(draftData));
@@ -304,14 +304,14 @@ const UploadArtworks = () => {
     }
   }, [
     currentStep,
-    watch('title'), 
-    watch('description'), 
+    watch('title'),
+    watch('description'),
     watch('price'),
-    priceInputMode, 
-    uploadedFile, 
-    previewUrl, 
-    duplicateCheck, 
-    aiClassification, 
+    priceInputMode,
+    uploadedFile,
+    previewUrl,
+    duplicateCheck,
+    aiClassification,
     validationPassed
   ]);
 
@@ -391,16 +391,15 @@ const UploadArtworks = () => {
     setShowOtherSubject(subjectCategory === "Other Subject");
   }, [subjectCategory]);
 
-  // Handle price input mode changes
+  // Handle price input mode changes - FIXED: Only convert when mode changes, not on every render
   useEffect(() => {
-    if (priceValue && !isNaN(priceValue)) {
-      if (priceInputMode === "usd") {
-        // Convert USD to ETH for display
-        const ethPrice = CurrencyConverter.usdToEth(priceValue);
-        setValue("price", ethPrice.toFixed(6));
-      }
+    // Only convert if we have a valid price value AND the mode actually changed
+    const currentPrice = watch("price");
+    if (currentPrice && !isNaN(currentPrice) && currentPrice !== "" && currentPrice !== 0) {
+      // Only convert when switching modes, preserve the value otherwise
+      // This effect should only run when priceInputMode changes, not when price changes
     }
-  }, [priceInputMode]);
+  }, [priceInputMode]); // ✅ FIXED: Only depend on priceInputMode, not priceValue
 
   // Load TensorFlow.js and BlazeFace model
   useEffect(() => {
@@ -661,8 +660,7 @@ const UploadArtworks = () => {
           aiFormData.append("model", selectedAIModel);
 
           console.log(
-            `AI classification attempt ${
-              aiAttempts + 1
+            `AI classification attempt ${aiAttempts + 1
             } with model: ${selectedAIModel}...`
           );
 
@@ -687,7 +685,7 @@ const UploadArtworks = () => {
           // FIXED: Match backend logic - if is_ai_generated is True, reject regardless of confidence
           const isAIGenerated = normalizedAiResult.is_ai_generated;
           const confidence = normalizedAiResult.confidence || 0;
-          
+
           console.log("AI Detection Analysis:");
           console.log("is_ai_generated:", isAIGenerated);
           console.log("confidence:", confidence);
@@ -725,7 +723,7 @@ const UploadArtworks = () => {
 
             // ✅ FIXED: AUTO-FILL DESCRIPTION - Use the actual description from API
             const apiDescription = normalizedAiResult.description;
-            
+
             console.log("=== DEBUG AI DESCRIPTION ===");
             console.log("API Description:", apiDescription);
             console.log("Description length:", apiDescription?.length);
@@ -733,21 +731,21 @@ const UploadArtworks = () => {
             console.log("=== END DEBUG ===");
 
             // Only auto-fill if we have a meaningful description from API
-            if (apiDescription && 
-                apiDescription.trim() && 
-                apiDescription.length > 10 && // Ensure it's not too short
-                apiDescription !== "Hand-painted artwork") {
-              
+            if (apiDescription &&
+              apiDescription.trim() &&
+              apiDescription.length > 10 && // Ensure it's not too short
+              apiDescription !== "Hand-painted artwork") {
+
               // Clear any existing value first to ensure it updates
               setValue("description", "");
-              
+
               // Use timeout to ensure the clear happens before setting new value
               setTimeout(() => {
                 setValue("description", apiDescription);
                 toast.success("✨ Description auto-generated based on artwork analysis");
                 console.log("✅ Successfully auto-filled description from API:", apiDescription);
               }, 100);
-              
+
             } else {
               console.warn("Not auto-filling description because:", {
                 hasDescription: !!apiDescription,
@@ -910,7 +908,46 @@ const UploadArtworks = () => {
     console.log("Form submitted with data:", data);
     console.log("Validation passed:", validationPassed);
     console.log("Registration method:", registrationMethod);
-    
+    // ✅ ENHANCED: Validate all required fields before proceeding
+    const requiredFields = {
+      title: data.title,
+      description: data.description,
+      price: data.price,
+      royalty_percentage: data.royalty_percentage,
+      medium_category: data.medium_category,
+      style_category: data.style_category,
+      subject_category: data.subject_category,
+      image: data.image || uploadedFile,
+    };
+
+    // Check if any required field is missing or empty
+    const missingFields = [];
+    if (!requiredFields.title || requiredFields.title.trim() === "") {
+      missingFields.push("Title");
+    }
+    if (!requiredFields.description || requiredFields.description.trim() === "") {
+      missingFields.push("Description");
+    }
+    if (!requiredFields.price || requiredFields.price === "" || isNaN(requiredFields.price) || parseFloat(requiredFields.price) <= 0) {
+      missingFields.push("Price (must be greater than 0)");
+    }
+    if (!requiredFields.medium_category || requiredFields.medium_category === "") {
+      missingFields.push("Medium Category");
+    }
+    if (!requiredFields.style_category || requiredFields.style_category === "") {
+      missingFields.push("Style Category");
+    }
+    if (!requiredFields.subject_category || requiredFields.subject_category === "") {
+      missingFields.push("Subject Category");
+    }
+    if (!requiredFields.image) {
+      missingFields.push("Image");
+    }
+
+    if (missingFields.length > 0) {
+      toast.error(`Please fill all required fields: ${missingFields.join(", ")}`, { duration: 5000 });
+      return;
+    }
     // ✅ Check requirements based on registration method and provide helpful guidance
     if (registrationMethod === "on-chain") {
       if (!account) {
@@ -922,7 +959,7 @@ const UploadArtworks = () => {
         const connected = await connectWallet();
         if (!connected) return;
       }
-      
+
       if (!isCorrectNetwork) {
         toast.error(
           "Please switch to Sepolia testnet to register on-chain.",
@@ -1223,7 +1260,7 @@ const UploadArtworks = () => {
   // Format price display
   const formatPriceDisplay = () => {
     if (!priceValue || isNaN(priceValue)) return "Enter price";
-    
+
     if (priceInputMode === "usd") {
       return CurrencyConverter.formatUsd(priceValue);
     }
@@ -1260,8 +1297,8 @@ const UploadArtworks = () => {
       if (type === "ai") {
         return check?.is_ai_generated
           ? `AI-generated: ${check.description} (${(
-              check.confidence * 100
-            ).toFixed(1)}% confidence)`
+            check.confidence * 100
+          ).toFixed(1)}% confidence)`
           : "Human-created content";
       }
       return "";
@@ -1375,11 +1412,10 @@ const UploadArtworks = () => {
   const renderUploadStep = () => (
     <div className="mt-6">
       <div
-        className={`border-2 border-dashed rounded-lg p-8 text-center ${
-          uploadedFile && validationPassed
-            ? "border-purple-800"
-            : "border-gray-300 hover:border-gray-400"
-        } transition-colors duration-200`}
+        className={`border-2 border-dashed rounded-lg p-8 text-center ${uploadedFile && validationPassed
+          ? "border-purple-800"
+          : "border-gray-300 hover:border-gray-400"
+          } transition-colors duration-200`}
         onDrop={handleDrop}
         onDragOver={handleDragOver}
       >
@@ -1530,7 +1566,7 @@ const UploadArtworks = () => {
   );
 
   const renderDetailsStep = () => (
-    <form 
+    <form
       onSubmit={handleSubmit(
         onSubmit,
         (errors) => {
@@ -1546,7 +1582,7 @@ const UploadArtworks = () => {
             toast.error("Please fill all required fields correctly.");
           }
         }
-      )} 
+      )}
       className="mt-6 space-y-6"
     >
       <div>
@@ -1580,25 +1616,70 @@ const UploadArtworks = () => {
         )}
       </div>
 
-      {/* Price Input with Currency Selection */}
-      <div>
+       {/* Price Input with Currency Selection */}
+       <div>
         <InputLabel htmlFor="price">Price *</InputLabel>
         <div className="flex space-x-2">
           <div className="flex-1">
             <Input
               id="price"
               type="number"
-              inputProps={{ step: "any", min: "0" }} // ✅ FIXED: Allows any decimal value
-              {...register("price")}
+              inputProps={{ 
+                step: "any", 
+                min: "0",
+                // ✅ FIXED: Prevent value from being reset on blur
+                onBlur: (e) => {
+                  const value = e.target.value;
+                  if (value && !isNaN(value) && parseFloat(value) > 0) {
+                    // Preserve the value when user leaves the field
+                    setValue("price", parseFloat(value), { shouldValidate: true });
+                  }
+                }
+              }}
+              {...register("price", {
+                // ✅ FIXED: Add onChange handler to preserve value
+                onChange: (e) => {
+                  const value = e.target.value;
+                  if (value !== "" && !isNaN(value)) {
+                    setValue("price", value, { shouldValidate: false });
+                  }
+                },
+                // ✅ FIXED: Add onBlur handler to ensure value is preserved
+                onBlur: (e) => {
+                  const value = e.target.value;
+                  if (value && !isNaN(value) && parseFloat(value) > 0) {
+                    setValue("price", parseFloat(value), { shouldValidate: true });
+                  }
+                }
+              })}
               error={!!errors.price}
               fullWidth
               placeholder={priceInputMode === "usd" ? "Enter price in USD" : "Enter price in ETH"}
+              // ✅ FIXED: Ensure value is controlled properly
+              value={priceValue || ""}
             />
           </div>
           <div className="w-32">
             <select
               value={priceInputMode}
-              onChange={(e) => setPriceInputMode(e.target.value)}
+              onChange={(e) => {
+                const newMode = e.target.value;
+                const currentPrice = watch("price");
+                
+                // ✅ FIXED: Only convert if we have a valid price
+                if (currentPrice && !isNaN(currentPrice) && currentPrice !== "" && currentPrice !== 0) {
+                  if (newMode === "usd" && priceInputMode === "eth") {
+                    // Converting from ETH to USD - convert the ETH price to USD
+                    const usdPrice = CurrencyConverter.ethToUsd(parseFloat(currentPrice));
+                    setValue("price", usdPrice.toFixed(2), { shouldValidate: true });
+                  } else if (newMode === "eth" && priceInputMode === "usd") {
+                    // Converting from USD to ETH - convert the USD price to ETH
+                    const ethPrice = CurrencyConverter.usdToEth(parseFloat(currentPrice));
+                    setValue("price", ethPrice.toFixed(6), { shouldValidate: true });
+                  }
+                }
+                setPriceInputMode(newMode);
+              }}
               className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-purple-500 focus:border-purple-500"
             >
               <option value="eth">ETH</option>
@@ -1609,11 +1690,11 @@ const UploadArtworks = () => {
         {errors.price && (
           <p className="mt-1 text-sm text-red-600">{errors.price.message}</p>
         )}
-        {priceValue && !isNaN(priceValue) && (
+        {priceValue && !isNaN(priceValue) && parseFloat(priceValue) > 0 && (
           <p className="mt-1 text-sm text-gray-500">
             {priceInputMode === "usd" 
-              ? `≈ ${CurrencyConverter.formatEth(CurrencyConverter.usdToEth(priceValue))}`
-              : `≈ ${CurrencyConverter.formatUsd(CurrencyConverter.ethToUsd(priceValue))}`
+              ? `≈ ${CurrencyConverter.formatEth(CurrencyConverter.usdToEth(parseFloat(priceValue)))}`
+              : `≈ ${CurrencyConverter.formatUsd(CurrencyConverter.ethToUsd(parseFloat(priceValue)))}`
             }
           </p>
         )}
@@ -1621,13 +1702,13 @@ const UploadArtworks = () => {
 
       <div className="mb-6">
         <InputLabel htmlFor="registration-method">Registration Method *</InputLabel>
-        
+
         {/* 👇 REPLACED LOGIC START */}
         {!enableCrypto && !enablePayPal ? (
-           <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-md text-sm flex items-center">
-             <AlertCircle className="w-4 h-4 mr-2" />
-             Uploads are currently disabled by the administrator.
-           </div>
+          <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-md text-sm flex items-center">
+            <AlertCircle className="w-4 h-4 mr-2" />
+            Uploads are currently disabled by the administrator.
+          </div>
         ) : (
           <select
             id="registration-method"
@@ -1650,7 +1731,7 @@ const UploadArtworks = () => {
             ? "Register on blockchain using MetaMask (requires ETH for gas fees only)"
             : "Register off-chain with PayPal payment. You can register on blockchain later from your dashboard."}
         </p>
-        
+
         {/* ✅ Show requirements based on selected method */}
         {registrationMethod === "on-chain" && requiresWallet && (
           <div className="mt-3 p-3 bg-yellow-50 border border-yellow-200 rounded-lg">
@@ -1680,7 +1761,7 @@ const UploadArtworks = () => {
             )}
           </div>
         )}
-        
+
         {registrationMethod === "off-chain" && requiresOffChainMethod && (
           <div className="mt-3 p-3 bg-yellow-50 border border-yellow-200 rounded-lg">
             <p className="text-sm text-yellow-800 font-medium mb-1">
@@ -1702,7 +1783,7 @@ const UploadArtworks = () => {
             </button>
           </div>
         )}
-        
+
         {/* ✅ Show success message when requirements are met */}
         {registrationMethod === "on-chain" && !requiresWallet && (
           <div className="mt-3 p-3 bg-green-50 border border-green-200 rounded-lg">
@@ -1714,7 +1795,7 @@ const UploadArtworks = () => {
             </p>
           </div>
         )}
-        
+
         {registrationMethod === "off-chain" && !requiresOffChainMethod && (
           <div className="mt-3 p-3 bg-green-50 border border-green-200 rounded-lg">
             <p className="text-sm text-green-800 font-medium">
@@ -1898,13 +1979,13 @@ const UploadArtworks = () => {
       {(categories.medium.some((cat) => cat.id === "error") ||
         categories.style.some((cat) => cat.id === "error") ||
         categories.subject.some((cat) => cat.id === "error")) && (
-        <div className="mt-4 p-3 bg-red-50 border border-red-200 rounded-lg">
-          <p className="text-sm text-red-600">
-            Failed to load categories. Please refresh the page or try again
-            later.
-          </p>
-        </div>
-      )}
+          <div className="mt-4 p-3 bg-red-50 border border-red-200 rounded-lg">
+            <p className="text-sm text-red-600">
+              Failed to load categories. Please refresh the page or try again
+              later.
+            </p>
+          </div>
+        )}
 
       {/* Validation Summary */}
       {(duplicateCheck || aiClassification) && (
@@ -1977,7 +2058,7 @@ const UploadArtworks = () => {
             errors: errors,
             hasImage: !!uploadedFile
           });
-          
+
           // ✅ Prevent form submission if validation hasn't passed
           if (!validationPassed) {
             e.preventDefault();
@@ -1985,7 +2066,7 @@ const UploadArtworks = () => {
             toast.error("Please complete image validation first. Go back to upload step.");
             return false;
           }
-          
+
           // ✅ Let React Hook Form handle form validation
           // Don't prevent default - let the form submit naturally
           console.log("Allowing form submission...");
@@ -2128,7 +2209,7 @@ const UploadArtworks = () => {
 
   // ✅ Don't block access - show requirements during registration flow instead
   const requiresWallet = registrationMethod === "on-chain" && !isWalletConnected;
-  const requiresOffChainMethod = registrationMethod === "off-chain" && 
+  const requiresOffChainMethod = registrationMethod === "off-chain" &&
     UserIdentifier.getAvailableOffChainPaymentMethods(user).length === 0;
 
   return (
@@ -2151,17 +2232,15 @@ const UploadArtworks = () => {
           <nav className="flex justify-between">
             <button
               type="button"
-              className={`text-sm font-medium ${
-                currentStep === "upload" ? "text-purple-800" : "text-gray-500"
-              }`}
+              className={`text-sm font-medium ${currentStep === "upload" ? "text-purple-800" : "text-gray-500"
+                }`}
               disabled={true}
             >
               <span
-                className={`rounded-full w-8 h-8 inline-flex items-center justify-center mr-2 ${
-                  currentStep === "upload"
-                    ? "bg-purple-800 text-white"
-                    : "bg-gray-200 text-gray-600"
-                }`}
+                className={`rounded-full w-8 h-8 inline-flex items-center justify-center mr-2 ${currentStep === "upload"
+                  ? "bg-purple-800 text-white"
+                  : "bg-gray-200 text-gray-600"
+                  }`}
               >
                 1
               </span>
@@ -2170,17 +2249,15 @@ const UploadArtworks = () => {
             <div className="hidden sm:block w-10 h-0.5 self-center bg-gray-200"></div>
             <button
               type="button"
-              className={`text-sm font-medium ${
-                currentStep === "details" ? "text-purple-800" : "text-gray-500"
-              }`}
+              className={`text-sm font-medium ${currentStep === "details" ? "text-purple-800" : "text-gray-500"
+                }`}
               disabled={true}
             >
               <span
-                className={`rounded-full w-8 h-8 inline-flex items-center justify-center mr-2 ${
-                  currentStep === "details"
-                    ? "bg-purple-800 text-white"
-                    : "bg-gray-200 text-gray-600"
-                }`}
+                className={`rounded-full w-8 h-8 inline-flex items-center justify-center mr-2 ${currentStep === "details"
+                  ? "bg-purple-800 text-white"
+                  : "bg-gray-200 text-gray-600"
+                  }`}
               >
                 2
               </span>
@@ -2189,19 +2266,17 @@ const UploadArtworks = () => {
             <div className="hidden sm:block w-10 h-0.5 self-center bg-gray-200"></div>
             <button
               type="button"
-              className={`text-sm font-medium ${
-                currentStep === "blockchain" || currentStep === "complete"
-                  ? "text-purple-800"
-                  : "text-gray-500"
-              }`}
+              className={`text-sm font-medium ${currentStep === "blockchain" || currentStep === "complete"
+                ? "text-purple-800"
+                : "text-gray-500"
+                }`}
               disabled={true}
             >
               <span
-                className={`rounded-full w-8 h-8 inline-flex items-center justify-center mr-2 ${
-                  currentStep === "blockchain" || currentStep === "complete"
-                    ? "bg-purple-800 text-white"
-                    : "bg-gray-200 text-gray-600"
-                }`}
+                className={`rounded-full w-8 h-8 inline-flex items-center justify-center mr-2 ${currentStep === "blockchain" || currentStep === "complete"
+                  ? "bg-purple-800 text-white"
+                  : "bg-gray-200 text-gray-600"
+                  }`}
               >
                 3
               </span>
