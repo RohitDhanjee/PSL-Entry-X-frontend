@@ -7,6 +7,7 @@ import { UserIdentifier, CurrencyConverter, ArtworkStatus } from '../../../utils
 import LoadingSpinner from '../../../components/common/LoadingSpinner';
 import toast from 'react-hot-toast';
 import { Link, useNavigate } from 'react-router-dom';
+import { useImageProtection } from '../../../hooks/useImageProtection';
 
 // Simple in-memory cache with TTL (Time To Live)
 const artworksCache = new Map();
@@ -232,7 +233,20 @@ const OptimizedImage = React.memo(({ src, alt, className, priority = false }) =>
   }, [src]);
 
   return (
-    <div ref={imgRef} className={className}>
+    <div 
+      ref={imgRef} 
+      className={`${className} image-container`}
+      onContextMenu={(e) => e.preventDefault()}
+      onDragStart={(e) => e.preventDefault()}
+      onSelectStart={(e) => e.preventDefault()}
+      style={{
+        userSelect: 'none',
+        WebkitUserSelect: 'none',
+        MozUserSelect: 'none',
+        msUserSelect: 'none',
+        WebkitTouchCallout: 'none'
+      }}
+    >
       {/* Skeleton loader - show while loading or waiting to load */}
       {isLoading && (
         <div
@@ -245,25 +259,44 @@ const OptimizedImage = React.memo(({ src, alt, className, priority = false }) =>
 
       {/* Actual image - only render when we have a src */}
       {imageSrc && !hasError && (
-        <img
-          src={imageSrc}
-          alt={alt}
-          className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-300 ${isLoading ? 'opacity-0' : 'opacity-100'
-            }`}
-          style={{
-            willChange: isLoading ? 'opacity' : 'auto', // CSS performance hint
-            contentVisibility: 'auto' // Browser optimization
-          }}
-          onLoad={handleLoad}
-          onError={handleError}
-          loading={priority ? 'eager' : 'lazy'}
-          decoding="async"
-          fetchPriority={priority ? 'high' : 'auto'}
-          // Add referrer policy for better caching
-          referrerPolicy="no-referrer-when-downgrade"
-          // Importance hint for browser (legacy, fetchPriority is preferred)
-          importance={priority ? 'high' : 'low'}
-        />
+        <>
+          {/* Transparent overlay */}
+          <div 
+            className="absolute inset-0 z-10"
+            style={{ background: 'transparent', cursor: 'default' }}
+            onContextMenu={(e) => e.preventDefault()}
+          />
+          
+          <img
+            src={imageSrc}
+            alt={alt}
+            className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-300 relative z-0 ${isLoading ? 'opacity-0' : 'opacity-100'
+              }`}
+            style={{
+              willChange: isLoading ? 'opacity' : 'auto', // CSS performance hint
+              contentVisibility: 'auto', // Browser optimization
+              userSelect: 'none',
+              WebkitUserSelect: 'none',
+              MozUserSelect: 'none',
+              msUserSelect: 'none',
+              WebkitTouchCallout: 'none',
+              pointerEvents: 'auto'
+            }}
+            draggable={false}
+            onContextMenu={(e) => e.preventDefault()}
+            onDragStart={(e) => e.preventDefault()}
+            onSelectStart={(e) => e.preventDefault()}
+            onLoad={handleLoad}
+            onError={handleError}
+            loading={priority ? 'eager' : 'lazy'}
+            decoding="async"
+            fetchPriority={priority ? 'high' : 'auto'}
+            // Add referrer policy for better caching
+            referrerPolicy="no-referrer-when-downgrade"
+            // Importance hint for browser (legacy, fetchPriority is preferred)
+            importance={priority ? 'high' : 'low'}
+          />
+        </>
       )}
 
       {/* Error placeholder */}
@@ -567,6 +600,10 @@ const MyArtworks = () => {
 
     return null;
   }, [user?.id, user?._id, user?.user_id, user?.wallet_address, user?.paypal_merchant_id]);
+  
+  // ✅ Add image protection hook
+  useImageProtection(true);
+  
   useEffect(() => {
     console.log('👤 User Identifier Check:', {
       userIdentifier,

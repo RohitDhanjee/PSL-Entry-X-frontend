@@ -20,6 +20,8 @@ import { Button } from "@mui/material";
 import toast from "react-hot-toast";
 import Web3 from "web3";
 import axios from 'axios';
+import { useImageProtection } from "../hooks/useImageProtection";
+import ProtectedImage from "../components/common/ProtectedImage";
 
 const SalePage = () => {
   const { tokenId } = useParams();
@@ -37,6 +39,9 @@ const SalePage = () => {
   const { isAuthenticated, user } = useAuth();
   const { enablePayPal, enableCrypto } = useSettings();
   const [platformFeeRate, setPlatformFeeRate] = useState(0.05);
+  
+  // ✅ Add image protection hook
+  useImageProtection(true);
 
   const [artwork, setArtwork] = useState(null);
   const [blockchainInfo, setBlockchainInfo] = useState(null);
@@ -1303,7 +1308,16 @@ const SalePage = () => {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
         {/* Artwork Details */}
         <div className="bg-white rounded-lg shadow-md overflow-hidden">
-          <div className="bg-gray-100 rounded-lg overflow-hidden aspect-square flex items-center justify-center relative">
+          <div 
+            className="bg-gray-100 rounded-lg overflow-hidden aspect-square flex items-center justify-center relative image-container"
+            style={{
+              userSelect: 'none',
+              WebkitUserSelect: 'none',
+              MozUserSelect: 'none',
+              msUserSelect: 'none',
+              WebkitTouchCallout: 'none'
+            }}
+          >
             {/* Get image URL from database (GridFS) instead of IPFS */}
             {(() => {
               const baseUrl = import.meta.env.VITE_BASE_URL_BACKEND || '';
@@ -1321,17 +1335,20 @@ const SalePage = () => {
                       DB
                     </div>
                   </div>
-                  <img
-                    src={imageUrl}
+                  
+                  {/* Protected Canvas Image */}
+                  <ProtectedImage
+                    imageUrl={imageUrl}
                     alt={artwork.title || `Artwork ${artwork.token_id}`}
-                    className="w-full h-full object-cover"
-                    onError={(e) => {
-                      // Hide image and show placeholder on error
-                      e.target.style.display = 'none';
-                      const placeholder = e.target.parentElement.querySelector('.image-placeholder');
+                    className="w-full h-full"
+                    aspectRatio="square"
+                    showToast={true}
+                    onError={() => {
+                      const placeholder = document.querySelector('.image-placeholder');
                       if (placeholder) placeholder.style.display = 'flex';
                     }}
                   />
+                  
                   <div className="image-placeholder text-center absolute inset-0 flex flex-col items-center justify-center" style={{ display: 'none' }}>
                     <Palette className="w-12 h-12 text-gray-400 mx-auto mb-2" />
                     <p className="text-sm text-gray-500">Image unavailable</p>

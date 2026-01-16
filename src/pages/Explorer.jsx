@@ -23,6 +23,8 @@ import {
 import LoadingSpinner from "../components/common/LoadingSpinner";
 import toast from "react-hot-toast";
 import { CurrencyConverter, ArtworkStatus } from "../utils/currencyUtils"; // Moved this import up
+import { useImageProtection } from "../hooks/useImageProtection";
+import ProtectedImage from "../components/common/ProtectedImage";
 
 // ✅ OPTIMIZATION: Skeleton loader for better perceived performance
 const ArtworkSkeleton = () => (
@@ -54,8 +56,7 @@ const ArtworkSkeleton = () => (
 // ArtworkCard component definition - moved before Explorer component
 // ✅ OPTIMIZED: Memoized to prevent unnecessary re-renders
 const ArtworkCard = memo(({ artwork, currentAccount, isRecommended, currentUserId }) => {
-  // ✅ OPTIMIZATION: Image loading state for progressive loading
-  const [imageLoaded, setImageLoaded] = useState(false);
+  // ✅ Image error state for fallback
   const [imageError, setImageError] = useState(false);
   
   // ✅ OPTIMIZED: Memoized ownership check
@@ -136,7 +137,16 @@ const ArtworkCard = memo(({ artwork, currentAccount, isRecommended, currentUserI
         </div>
       )}
       
-      <div className="bg-gray-100 h-48 flex items-center justify-center relative overflow-hidden">
+      <div 
+        className="bg-gray-100 h-48 flex items-center justify-center relative overflow-hidden image-container"
+        style={{
+          userSelect: 'none',
+          WebkitUserSelect: 'none',
+          MozUserSelect: 'none',
+          msUserSelect: 'none',
+          WebkitTouchCallout: 'none'
+        }}
+      >
         {imageUrl ? (
           <>
             {/* Registration Badge - top right */}
@@ -149,35 +159,24 @@ const ArtworkCard = memo(({ artwork, currentAccount, isRecommended, currentUserI
               </div>
             </div>
             
-            {/* ✅ OPTIMIZATION: Loading skeleton while image loads */}
-            {!imageLoaded && !imageError && (
-              <div className="absolute inset-0 bg-gradient-to-br from-gray-200 via-gray-300 to-gray-200 animate-pulse" />
-            )}
-            
-            {/* ✅ OPTIMIZED: Lazy loading with smooth fade-in */}
-            {!imageError && (
-            <img
-              src={imageUrl}
+            {/* Protected Canvas Image */}
+            <ProtectedImage
+              imageUrl={imageUrl}
               alt={artwork.title || `Artwork ${artwork.token_id}`}
-                className={`w-full h-full object-cover transition-opacity duration-500 ${
-                  imageLoaded ? 'opacity-100' : 'opacity-0'
-                }`}
-              loading="lazy"
-              decoding="async"
-                onLoad={() => setImageLoaded(true)}
-                onError={() => {
-                  setImageLoaded(true);
-                  setImageError(true);
-                }}
-              />
-            )}
+              className="w-full h-full"
+              aspectRatio="auto"
+              showToast={false}
+              onError={() => {
+                setImageError(true);
+              }}
+            />
             
             {/* Error placeholder */}
             {imageError && (
               <div className="absolute inset-0 flex flex-col items-center justify-center bg-gray-100">
-              <Palette className="w-12 h-12 text-gray-400 mx-auto mb-2" />
-              <p className="text-sm text-gray-500">Image unavailable</p>
-            </div>
+                <Palette className="w-12 h-12 text-gray-400 mx-auto mb-2" />
+                <p className="text-sm text-gray-500">Image unavailable</p>
+              </div>
             )}
           </>
         ) : (
@@ -297,6 +296,9 @@ const Explorer = () => {
   
   const { account, isCorrectNetwork } = useWeb3();
   const { isAuthenticated, user } = useAuth();
+  
+  // ✅ Add image protection hook
+  useImageProtection(true);
   const [isLoading, setIsLoading] = useState(true);
   const [isSearching, setIsSearching] = useState(false);
   

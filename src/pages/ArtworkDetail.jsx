@@ -23,6 +23,8 @@ import {
 } from "lucide-react";
 import LoadingSpinner from "../components/common/LoadingSpinner";
 import toast from "react-hot-toast";
+import { useImageProtection } from "../hooks/useImageProtection";
+import ProtectedImage from "../components/common/ProtectedImage";
 
 // Date formatting utility functions
 const formatDate = (dateString) => {
@@ -74,6 +76,7 @@ const ArtworkDetail = () => {
   const [licenses, setLicenses] = useState([]);
   const [activeTab, setActiveTab] = useState("details");
   const [blockchainInfo, setBlockchainInfo] = useState(null);
+  useImageProtection(true);
 
   // ✅ Get user identifier with fallback to JWT token (for better reliability)
   const getUserIdentifierWithFallback = () => {
@@ -481,8 +484,16 @@ useEffect(() => {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 p-6">
           {/* Image Section */}
           <div className="lg:sticky lg:top-6 self-start">
-            <div className="bg-gray-100 rounded-lg overflow-hidden aspect-square flex items-center justify-center relative">
-              {/* Get image URL from database (GridFS) instead of IPFS */}
+            <div 
+              className="bg-gray-100 rounded-lg overflow-hidden aspect-square flex items-center justify-center relative image-container"
+              style={{
+                userSelect: 'none',
+                WebkitUserSelect: 'none',
+                MozUserSelect: 'none',
+                msUserSelect: 'none',
+                WebkitTouchCallout: 'none'
+              }}
+            >
               {(() => {
                 const baseUrl = import.meta.env.VITE_BASE_URL_BACKEND || '';
                 const cleanBaseUrl = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
@@ -492,24 +503,28 @@ useEffect(() => {
 
                 return imageUrl ? (
                   <>
-                    {/* DB Badge - indicates image is fetched from database */}
+                    {/* DB Badge */}
                     <div className="absolute top-2 right-2 z-20">
                       <div className="bg-blue-500 text-white text-xs px-2 py-1 rounded-full flex items-center shadow-md">
                         <Database className="w-3 h-3 mr-1" />
                         DB
                       </div>
                     </div>
-                    <img
-                      src={imageUrl}
+                    
+                    {/* Protected Canvas Image */}
+                    <ProtectedImage
+                      imageUrl={imageUrl}
                       alt={artwork.title || `Artwork ${artwork.token_id}`}
-                      className="w-full h-full object-cover"
-                      onError={(e) => {
-                        // Hide image and show placeholder on error
-                        e.target.style.display = 'none';
-                        const placeholder = e.target.parentElement.querySelector('.image-placeholder');
+                      className="w-full h-full"
+                      aspectRatio="square"
+                      showToast={true}
+                      onError={() => {
+                        const placeholder = document.querySelector('.image-placeholder');
                         if (placeholder) placeholder.style.display = 'flex';
                       }}
                     />
+                    
+                    {/* Error placeholder */}
                     <div className="image-placeholder text-center absolute inset-0 flex flex-col items-center justify-center" style={{ display: 'none' }}>
                       <Palette className="w-12 h-12 text-gray-400 mx-auto mb-2" />
                       <p className="text-sm text-gray-500">Image unavailable</p>
