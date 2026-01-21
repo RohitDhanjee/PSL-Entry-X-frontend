@@ -13,7 +13,10 @@ import {
   Clock,
   Calendar,
   CreditCard,
-  Wallet
+  Wallet,
+  Download,
+  Link as LinkIcon,
+  Copy
 } from "lucide-react";
 import { useWeb3 } from "../../../context/Web3Context";
 import { useAuth } from "../../../context/AuthContext";
@@ -888,6 +891,9 @@ const Licenses = () => {
                       Status
                     </th>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      Content
+                    </th>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                       Actions
                     </th>
                   </tr>
@@ -1015,6 +1021,159 @@ const Licenses = () => {
                             {React.createElement(statusDisplay.icon, { className: "w-3 h-3" })}
                             <span>{statusDisplay.label}</span>
                           </span>
+                        </td>
+                        {/* ✅ NEW: License Content Column */}
+                        <td className="px-6 py-4 whitespace-nowrap">
+                          {viewType === "licensee" && statusDisplay.label === "Active" && (
+                            <div className="flex flex-wrap gap-2">
+                              {/* LINK_ONLY: Copy Link + View Link */}
+                              {license.license_type === "LINK_ONLY" && (
+                                <>
+                                  <button
+                                    onClick={() => {
+                                      const url = `${window.location.origin}/artwork/${tokenId}`;
+                                      navigator.clipboard.writeText(url);
+                                      toast.success("Artwork link copied!");
+                                    }}
+                                    className="inline-flex items-center px-3 py-1.5 bg-blue-100 text-blue-700 text-xs rounded-lg hover:bg-blue-200 transition-colors"
+                                    title="Copy shareable link"
+                                  >
+                                    <Copy className="w-3 h-3 mr-1" />
+                                    Copy Link
+                                  </button>
+                                  <button
+                                    onClick={() => window.open(`/artwork/${tokenId}`, "_blank")}
+                                    className="inline-flex items-center px-3 py-1.5 bg-gray-100 text-gray-700 text-xs rounded-lg hover:bg-gray-200 transition-colors"
+                                    title="View artwork (link only access)"
+                                  >
+                                    <Eye className="w-3 h-3 mr-1" />
+                                    View
+                                  </button>
+                                </>
+                              )}
+
+                              {/* ACCESS_WITH_WM: View + Download (watermarked) */}
+                              {license.license_type === "ACCESS_WITH_WM" && (
+                                <>
+                                  <button
+                                    onClick={() => {
+                                      const apiBaseUrl = import.meta.env.VITE_BASE_URL_BACKEND || 'http://localhost:8000';
+                                      const token = localStorage.getItem('token');
+                                      // Open image directly in new tab with auth
+                                      window.open(`${apiBaseUrl}/artwork/${tokenId}/licensed-image?auth=${encodeURIComponent(token)}`, "_blank");
+                                    }}
+                                    className="inline-flex items-center px-3 py-1.5 bg-purple-100 text-purple-700 text-xs rounded-lg hover:bg-purple-200 transition-colors"
+                                    title="View watermarked image"
+                                  >
+                                    <Eye className="w-3 h-3 mr-1" />
+                                    View
+                                  </button>
+                                  <button
+                                    onClick={async () => {
+                                      const toastId = toast.loading("Downloading watermarked image...");
+                                      try {
+                                        const apiBaseUrl = import.meta.env.VITE_BASE_URL_BACKEND || 'http://localhost:8000';
+                                        const token = localStorage.getItem('token');
+
+                                        const response = await fetch(`${apiBaseUrl}/artwork/${tokenId}/licensed-image`, {
+                                          headers: { 'Authorization': `Bearer ${token}` }
+                                        });
+
+                                        if (!response.ok) throw new Error("Download failed");
+
+                                        const blob = await response.blob();
+                                        const url = window.URL.createObjectURL(blob);
+                                        const a = document.createElement('a');
+                                        a.href = url;
+                                        a.download = `artwork_${tokenId}_watermarked.jpg`;
+                                        document.body.appendChild(a);
+                                        a.click();
+                                        document.body.removeChild(a);
+                                        window.URL.revokeObjectURL(url);
+
+                                        toast.dismiss(toastId);
+                                        toast.success("Downloaded (with watermark)");
+                                      } catch (error) {
+                                        toast.dismiss(toastId);
+                                        toast.error("Download failed");
+                                      }
+                                    }}
+                                    className="inline-flex items-center px-3 py-1.5 bg-purple-100 text-purple-700 text-xs rounded-lg hover:bg-purple-200 transition-colors"
+                                    title="Download watermarked image"
+                                  >
+                                    <Download className="w-3 h-3 mr-1" />
+                                    Download
+                                  </button>
+                                </>
+                              )}
+
+                              {/* FULL_ACCESS: View + Download (original) */}
+                              {license.license_type === "FULL_ACCESS" && (
+                                <>
+                                  <button
+                                    onClick={() => {
+                                      const apiBaseUrl = import.meta.env.VITE_BASE_URL_BACKEND || 'http://localhost:8000';
+                                      const token = localStorage.getItem('token');
+                                      // Open full quality image directly in new tab
+                                      window.open(`${apiBaseUrl}/artwork/${tokenId}/licensed-image?auth=${encodeURIComponent(token)}`, "_blank");
+                                    }}
+                                    className="inline-flex items-center px-3 py-1.5 bg-green-100 text-green-700 text-xs rounded-lg hover:bg-green-200 transition-colors"
+                                    title="View full quality image"
+                                  >
+                                    <Eye className="w-3 h-3 mr-1" />
+                                    View
+                                  </button>
+                                  <button
+                                    onClick={async () => {
+                                      const toastId = toast.loading("Downloading original...");
+                                      try {
+                                        const apiBaseUrl = import.meta.env.VITE_BASE_URL_BACKEND || 'http://localhost:8000';
+                                        const token = localStorage.getItem('token');
+
+                                        const response = await fetch(`${apiBaseUrl}/artwork/${tokenId}/licensed-download`, {
+                                          headers: { 'Authorization': `Bearer ${token}` }
+                                        });
+
+                                        if (!response.ok) {
+                                          const err = await response.json().catch(() => ({}));
+                                          throw new Error(err.detail || "Download failed");
+                                        }
+
+                                        const blob = await response.blob();
+                                        const url = window.URL.createObjectURL(blob);
+                                        const a = document.createElement('a');
+                                        a.href = url;
+                                        a.download = `artwork_${tokenId}_original.jpg`;
+                                        document.body.appendChild(a);
+                                        a.click();
+                                        document.body.removeChild(a);
+                                        window.URL.revokeObjectURL(url);
+
+                                        toast.dismiss(toastId);
+                                        toast.success("Downloaded (original quality)");
+                                      } catch (error) {
+                                        toast.dismiss(toastId);
+                                        toast.error(error.message || "Download failed");
+                                      }
+                                    }}
+                                    className="inline-flex items-center px-3 py-1.5 bg-green-100 text-green-700 text-xs rounded-lg hover:bg-green-200 transition-colors"
+                                    title="Download original (no watermark)"
+                                  >
+                                    <Download className="w-3 h-3 mr-1" />
+                                    Download
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          )}
+                          {/* Show message for expired/revoked */}
+                          {(statusDisplay.label === "Expired" || statusDisplay.label === "Revoked") && (
+                            <span className="text-xs text-gray-500 italic">N/A</span>
+                          )}
+                          {/* Show nothing for licensor view */}
+                          {viewType === "licensor" && (
+                            <span className="text-xs text-gray-400">—</span>
+                          )}
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
                           <div className="flex space-x-2">
