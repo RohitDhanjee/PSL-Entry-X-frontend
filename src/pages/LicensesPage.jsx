@@ -96,6 +96,11 @@ const LicensesPage = () => {
         const purchaseDate = new Date(license.purchase_time);
         const endDate = new Date(purchaseDate);
         endDate.setDate(purchaseDate.getDate() + license.duration_days);
+        
+        // Handle perpetual licenses (100 years = perpetual)
+        if (license.duration_days >= 36500) {
+          return null; // Signals lifetime access
+        }
         const now = new Date();
         const diffTime = endDate - now;
         const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
@@ -126,6 +131,79 @@ const LicensesPage = () => {
 
   const getLicenseTypeInfo = (type) => {
     const info = {
+      PERSONAL_USE: {
+        name: "Personal Use",
+        color: "blue",
+        bgColor: "bg-blue-50",
+        textColor: "text-blue-800",
+        borderColor: "border-blue-200",
+        badgeBg: "bg-blue-100",
+        description: "Personal and non-commercial display only",
+      },
+      NON_COMMERCIAL: {
+        name: "Non-Commercial",
+        color: "purple",
+        bgColor: "bg-purple-50",
+        textColor: "text-purple-800",
+        borderColor: "border-purple-200",
+        badgeBg: "bg-purple-100",
+        description: "Educational or non-profit usage rights",
+      },
+      COMMERCIAL: {
+        name: "Commercial",
+        color: "green",
+        bgColor: "bg-green-50",
+        textColor: "text-green-800",
+        borderColor: "border-green-200",
+        badgeBg: "bg-green-100",
+        description: "Standard commercial marketing usage",
+      },
+      EXTENDED_COMMERCIAL: {
+        name: "Extended Commercial",
+        color: "indigo",
+        bgColor: "bg-indigo-50",
+        textColor: "text-indigo-800",
+        borderColor: "border-indigo-200",
+        badgeBg: "bg-indigo-100",
+        description: "Unlimited commercial use & resale rights",
+      },
+      EXCLUSIVE: {
+        name: "Exclusive",
+        color: "orange",
+        bgColor: "bg-orange-50",
+        textColor: "text-orange-800",
+        borderColor: "border-orange-200",
+        badgeBg: "bg-orange-100",
+        description: "Sole access and full usage rights",
+      },
+      RESPONSIBLE_USE: {
+        name: "Responsible Use",
+        color: "teal",
+        bgColor: "bg-teal-50",
+        textColor: "text-teal-800",
+        borderColor: "border-teal-200",
+        badgeBg: "bg-teal-100",
+        description: "Ethical usage with AI protection (Legacy)",
+      },
+      ARTWORK_OWNERSHIP: {
+        name: "Artwork Ownership",
+        color: "rose",
+        bgColor: "bg-rose-50",
+        textColor: "text-rose-800",
+        borderColor: "border-rose-200",
+        badgeBg: "bg-rose-100",
+        description: "Full IP transfer and digital ownership",
+      },
+      CUSTOM: {
+        name: "Custom",
+        color: "gray",
+        bgColor: "bg-gray-50",
+        textColor: "text-gray-800",
+        borderColor: "border-gray-200",
+        badgeBg: "bg-gray-100",
+        description: "Individually negotiated license terms",
+      },
+      // Legacy compatibility
       LINK_ONLY: {
         name: "Link Only",
         color: "blue",
@@ -154,7 +232,7 @@ const LicensesPage = () => {
         description: "Complete access without restrictions",
       },
     };
-    return info[type] || info["LINK_ONLY"];
+    return info[type] || info["PERSONAL_USE"];
   };
 
   const formatAddress = (address) => {
@@ -174,16 +252,14 @@ const LicensesPage = () => {
     }
   };
 
-  // ✅ UPDATED: Get actual duration days with fallback
+  // ✅ UPDATED: Get actual duration days with fallback (Default to Perpetual 36500)
   const getDurationDays = (license) => {
-    return license.duration_days || 30; // Default to 30 days if not specified
+    return license.duration_days || 36500;
   };
 
-  // ✅ UPDATED: Check if license is active considering expiration
+  // ✅ UPDATED: Check if license is active (No expiration check needed for perpetual)
   const isLicenseActive = (license) => {
-    const daysRemaining = calculateDaysRemaining(license);
-    const isExpired = daysRemaining !== null && daysRemaining === 0;
-    return license.is_active && !isExpired;
+    return license.is_active;
   };
 
   if (!isAuthenticated) {
@@ -300,9 +376,7 @@ const LicensesPage = () => {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {licenses.map((license) => {
             const licenseInfo = getLicenseTypeInfo(license.license_type);
-            const daysRemaining = calculateDaysRemaining(license);
-            const isExpired = daysRemaining !== null && daysRemaining === 0;
-            const isActive = isLicenseActive(license);
+          const isActive = isLicenseActive(license);
             const durationDays = getDurationDays(license);
 
             return (
@@ -437,6 +511,24 @@ const LicensesPage = () => {
                       </div>
                     )}
 
+                    {license.transaction_hash && (
+                      <div>
+                        <div className="text-xs text-gray-500 mb-1 flex items-center">
+                          <ExternalLink className="w-3 h-3 mr-1" />
+                          Transaction Detail
+                        </div>
+                        <a
+                          href={`https://sepolia.etherscan.io/tx/${license.transaction_hash}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-xs text-blue-600 hover:text-blue-800 font-mono break-all flex items-center"
+                        >
+                          {license.transaction_hash.substring(0, 15)}...
+                          <ExternalLink className="w-3 h-3 ml-1" />
+                        </a>
+                      </div>
+                    )}
+
                     {license.purchase_time && (
                       <div>
                         <div className="text-xs text-gray-500 mb-1 flex items-center">
@@ -454,26 +546,29 @@ const LicensesPage = () => {
                         Duration
                       </div>
                       <div className="text-sm text-gray-900">
-                        {durationDays} days
+                        Perpetual (Lifetime)
                       </div>
                     </div>
 
-                    {daysRemaining !== null && (
-                      <div>
-                        <div className="text-xs text-gray-500 mb-1">Status</div>
-                        <div
-                          className={`text-sm font-medium ${
-                            isExpired ? "text-red-600" : "text-green-600"
-                          }`}
-                        >
-                          {isExpired
-                            ? "Expired"
-                            : `${daysRemaining} days remaining`}
+                      {license.terms_hash && (
+                        <div>
+                          <div className="text-xs text-gray-500 mb-1 flex items-center">
+                            <Database className="w-3 h-3 mr-1" />
+                            License Terms (IPFS)
+                          </div>
+                          <a
+                            href={`https://ipfs.io/ipfs/${license.terms_hash}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-xs text-blue-600 hover:text-blue-800 font-mono break-all flex items-center"
+                          >
+                            {license.terms_hash.substring(0, 15)}...
+                            <ExternalLink className="w-3 h-3 ml-1" />
+                          </a>
                         </div>
-                      </div>
-                    )}
+                      )}
 
-                    <div className="pt-3 border-t">
+                      <div className="pt-3 border-t">
                       <div
                         className={`text-sm font-medium ${
                           isActive ? "text-green-600" : "text-red-600"

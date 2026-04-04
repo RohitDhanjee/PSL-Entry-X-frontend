@@ -147,9 +147,7 @@ const DashboardHome = () => {
         // Optimized: Use reduce instead of filter + length for better performance
         activeLicenses = licensesData.reduce((count, license) => {
           const isActive = license.is_active !== false;
-          const endDate = license.end_date ? new Date(license.end_date) : null;
-          const isNotExpired = !endDate || endDate > new Date();
-          return count + (isActive && isNotExpired ? 1 : 0);
+          return count + (isActive ? 1 : 0);
         }, 0);
         
         // Update licenses stats progressively

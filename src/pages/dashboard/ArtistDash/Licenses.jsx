@@ -71,8 +71,11 @@ const Licenses = () => {
   }, [user?.id, user?._id, user?.user_id, user?.wallet_address, user?.paypal_merchant_id]);
 
   // ⚡ OPTIMIZED: Memoize calculateTimeRemaining function
-  const calculateTimeRemaining = useCallback((endDate) => {
+  const calculateTimeRemaining = useCallback((endDate, durationDays) => {
     if (!endDate) return null;
+    
+    // If it's a perpetual license, don't show time remaining
+    if (durationDays >= 36500) return { perpetual: true, expired: false };
 
     const end = new Date(endDate);
     const now = new Date();
@@ -169,7 +172,7 @@ const Licenses = () => {
 
       // Check for expired licenses and update status
       const licensesWithStatus = validLicenses.map(license => {
-        const timeRemaining = calculateTimeRemaining(license.end_date);
+        const timeRemaining = calculateTimeRemaining(license.end_date, license.duration_days);
         const isExpired = timeRemaining && timeRemaining.expired;
 
         // If license is active but expired, mark it as expired
@@ -241,7 +244,7 @@ const Licenses = () => {
     // Apply status filter (updated for expiration)
     if (statusFilter !== "all") {
       result = result.filter(license => {
-        const timeRemaining = calculateTimeRemaining(license.end_date);
+        const timeRemaining = calculateTimeRemaining(license.end_date, license.duration_days);
         const isExpired = timeRemaining && timeRemaining.expired;
         const isActuallyActive = license.is_active !== false && !isExpired;
 
@@ -416,11 +419,8 @@ const Licenses = () => {
       `Artwork: Token #${license.token_id}\n` +
       `Type: ${license.license_type}\n` +
       `Payment: ${license.payment_method || 'crypto'}\n` +
-      `Duration: ${duration} days\n` +
-      `Status: ${license.is_active ? 'Active' : 'Inactive'}\n` +
-      (timeRemaining && !timeRemaining.expired
-        ? `Expires in: ${timeRemaining.days}d ${timeRemaining.hours}h`
-        : 'Expired')
+      `Duration: Perpetual (Lifetime Access)\n` +
+      `Status: ${license.is_active ? 'Active' : 'Inactive'}`
       , { duration: 4000 });
   }, [calculateTimeRemaining]);
 
@@ -483,6 +483,14 @@ const Licenses = () => {
   // ⚡ OPTIMIZED: Memoize display helper functions
   const getLicenseTypeDisplay = useCallback((type) => {
     const typeInfo = {
+      "PERSONAL_USE": { label: "Personal Use", color: "bg-blue-100 text-blue-800" },
+      "NON_COMMERCIAL": { label: "Non-Commercial", color: "bg-purple-100 text-purple-800" },
+      "COMMERCIAL": { label: "Commercial", color: "bg-green-100 text-green-800" },
+      "EXTENDED_COMMERCIAL": { label: "Extended Commercial", color: "bg-indigo-100 text-indigo-800" },
+      "EXCLUSIVE": { label: "Exclusive", color: "bg-orange-100 text-orange-800" },
+      "RESPONSIBLE_USE": { label: "Responsible Use", color: "bg-teal-100 text-teal-800" },
+      "ARTWORK_OWNERSHIP": { label: "Artwork Ownership", color: "bg-rose-100 text-rose-800" },
+      "CUSTOM": { label: "Custom", color: "bg-gray-100 text-gray-800" },
       "LINK_ONLY": { label: "Link Only", color: "bg-blue-100 text-blue-800" },
       "ACCESS_WITH_WM": { label: "With Watermark", color: "bg-purple-100 text-purple-800" },
       "FULL_ACCESS": { label: "Full Access", color: "bg-green-100 text-green-800" }
@@ -491,15 +499,17 @@ const Licenses = () => {
   }, []);
 
   const getStatusDisplay = useCallback((license) => {
-    const timeRemaining = calculateTimeRemaining(license.end_date);
+    const timeRemaining = calculateTimeRemaining(license.end_date, license.duration_days);
     const isExpired = timeRemaining && timeRemaining.expired;
+    const isPerpetual = license.duration_days >= 36500;
 
-    if (license.is_active === false && !isExpired) {
+    if (license.is_active === false) {
       return { label: "Revoked", color: "bg-red-100 text-red-800", icon: XCircle };
-    } else if (isExpired) {
-      return { label: "Expired", color: "bg-orange-100 text-orange-800", icon: Clock };
     } else if (license.is_active) {
-      return { label: "Active", color: "bg-green-100 text-green-800", icon: CheckCircle };
+      return { label: "Lifetime", color: "bg-green-100 text-green-800", icon: CheckCircle };
+      return isPerpetual 
+        ? { label: "Lifetime", color: "bg-green-100 text-green-800", icon: CheckCircle }
+        : { label: "Active", color: "bg-green-100 text-green-800", icon: CheckCircle };
     } else {
       return { label: "Inactive", color: "bg-gray-100 text-gray-800", icon: FileText };
     }
@@ -657,18 +667,38 @@ const Licenses = () => {
                     </div>
                   )}
 
-                  {/* Purchase Time */}
+                  {/* Purchase Information */}
                   {(blockchainInfo.purchase_time || blockchainInfo.license?.purchase_time) && (
                     <div className="bg-indigo-50 p-4 rounded-lg">
                       <div className="flex items-center gap-2 text-gray-700 mb-2">
                         <Calendar className="w-4 h-4" />
                         <span className="font-semibold">Purchase Information</span>
                       </div>
-                      <div className="text-sm">
-                        <div className="text-gray-600 mb-1">Purchase Time</div>
-                        <div className="font-mono text-sm">
-                          {formatDate(blockchainInfo.purchase_time ?? blockchainInfo.license?.purchase_time)}
+                      <div className="space-y-3">
+                        <div>
+                          <div className="text-sm text-gray-600 mb-1">Purchase Time</div>
+                          <div className="font-mono text-sm">
+                            {formatDate(blockchainInfo.purchase_time ?? blockchainInfo.license?.purchase_time)}
+                          </div>
                         </div>
+                        
+                        {(blockchainInfo.transaction_hash || blockchainInfo.license?.transaction_hash) && (
+                          <div>
+                            <div className="text-sm text-gray-600 mb-1 flex items-center">
+                              <ExternalLink className="w-3 h-3 mr-1" />
+                              Blockchain Transaction
+                            </div>
+                            <a
+                              href={`https://sepolia.etherscan.io/tx/${blockchainInfo.transaction_hash || blockchainInfo.license?.transaction_hash}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-sm font-mono text-blue-600 hover:text-blue-800 break-all flex items-center"
+                            >
+                              {(blockchainInfo.transaction_hash || blockchainInfo.license?.transaction_hash).substring(0, 20)}...
+                              <ExternalLink className="w-3 h-3 ml-1" />
+                            </a>
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}
@@ -798,7 +828,6 @@ const Licenses = () => {
               >
                 <option value="all">All Statuses</option>
                 <option value="active">Active</option>
-                <option value="expired">Expired</option>
                 <option value="revoked">Revoked</option>
               </select>
             </div>
@@ -810,6 +839,12 @@ const Licenses = () => {
                 onChange={(e) => setTypeFilter(e.target.value)}
               >
                 <option value="all">All Types</option>
+                <option value="PERSONAL_USE">Personal Use</option>
+                <option value="NON_COMMERCIAL">Non-Commercial</option>
+                <option value="COMMERCIAL">Commercial</option>
+                <option value="EXTENDED_COMMERCIAL">Extended Commercial</option>
+                <option value="EXCLUSIVE">Exclusive</option>
+                <option value="ARTWORK_OWNERSHIP">Artwork Ownership</option>
                 <option value="LINK_ONLY">Link Only</option>
                 <option value="ACCESS_WITH_WM">With Watermark</option>
                 <option value="FULL_ACCESS">Full Access</option>
@@ -924,8 +959,8 @@ const Licenses = () => {
                     const typeDisplay = getLicenseTypeDisplay(license.license_type);
                     const statusDisplay = getStatusDisplay(license);
                     const paymentDisplay = getPaymentMethodDisplay(license.payment_method || 'crypto');
-                    const timeRemaining = calculateTimeRemaining(license.end_date);
-                    const duration = license.duration_days || 30;
+                    const timeRemaining = calculateTimeRemaining(license.end_date, license.duration_days);
+                    const duration = license.duration_days || 36500;
 
                     // ✅ Determine what to display in the Owner/Buyer column
                     let ownerDisplay = "Unknown";
@@ -997,20 +1032,8 @@ const Licenses = () => {
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
                           <div className="flex flex-col">
-                            <span className="font-medium">{duration} days</span>
-                            {timeRemaining && (
-                              timeRemaining.expired ? (
-                                <span className="text-red-600 text-xs">Expired</span>
-                              ) : timeRemaining.days < 7 ? (
-                                <span className="text-orange-600 text-xs">
-                                  {timeRemaining.days}d {timeRemaining.hours}h left
-                                </span>
-                              ) : (
-                                <span className="text-gray-500 text-xs">
-                                  {timeRemaining.days} days left
-                                </span>
-                              )
-                            )}
+                            <span className="font-medium">Perpetual</span>
+                            <span className="text-green-600 text-xs">Lifetime Access</span>
                           </div>
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
@@ -1166,8 +1189,8 @@ const Licenses = () => {
                               )}
                             </div>
                           )}
-                          {/* Show message for expired/revoked */}
-                          {(statusDisplay.label === "Expired" || statusDisplay.label === "Revoked") && (
+                          {/* Show message for revoked */}
+                          {statusDisplay.label === "Revoked" && (
                             <span className="text-xs text-gray-500 italic">N/A</span>
                           )}
                           {/* Show nothing for licensor view */}
@@ -1213,14 +1236,9 @@ const Licenses = () => {
                             )}
 
                             {/* Status Icons */}
-                            {statusDisplay.label === "Active" && (
+                            {statusDisplay.label === "Lifetime" && (
                               <span className="text-green-600" title="License is active">
                                 <CheckCircle className="w-4 h-4" />
-                              </span>
-                            )}
-                            {statusDisplay.label === "Expired" && (
-                              <span className="text-orange-600" title="License has expired">
-                                <Clock className="w-4 h-4" />
                               </span>
                             )}
                           </div>
@@ -1241,7 +1259,7 @@ const Licenses = () => {
             <div>
               <h4 className="text-lg font-semibold text-blue-900 mb-2">License System</h4>
               <p className="text-blue-800 mb-2">
-                License system with flexible payment options and 30-day duration.
+                Unified license system with flexible payment options and <strong>Perpetual (Lifetime)</strong> default duration.
               </p>
               <ul className="text-sm text-blue-700 space-y-1">
                 <li>• <strong>Crypto Payments:</strong> Direct blockchain transactions with MetaMask</li>
@@ -1249,8 +1267,7 @@ const Licenses = () => {
                 <li>• <strong>Link Only:</strong> Basic access to artwork link</li>
                 <li>• <strong>Access with Watermark:</strong> Full access with watermark protection</li>
                 <li>• <strong>Full Access:</strong> Complete access without restrictions</li>
-                <li>• All licenses are valid for 30 days from purchase</li>
-                <li>• Licenses expire automatically after duration period</li>
+                <li>• Licenses are Perpetual (Lifetime)</li>
                 <li>• Artwork owners can manually revoke licenses anytime</li>
                 <li>• Crypto license data is stored permanently on the blockchain</li>
               </ul>

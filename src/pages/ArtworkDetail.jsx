@@ -25,6 +25,9 @@ import LoadingSpinner from "../components/common/LoadingSpinner";
 import toast from "react-hot-toast";
 import { useImageProtection } from "../hooks/useImageProtection";
 import ProtectedImage from "../components/common/ProtectedImage";
+import axios from "axios";
+
+const API_BASE = import.meta.env.VITE_BASE_URL_BACKEND || '';
 
 // Date formatting utility functions
 const formatDate = (dateString) => {
@@ -76,7 +79,7 @@ const ArtworkDetail = () => {
   const [licenses, setLicenses] = useState([]);
   const [activeTab, setActiveTab] = useState("details");
   const [blockchainInfo, setBlockchainInfo] = useState(null);
-  useImageProtection(true);
+  useImageProtection(true, parseInt(tokenId));
 
   // ✅ Get user identifier with fallback to JWT token (for better reliability)
   const getUserIdentifierWithFallback = () => {
@@ -85,7 +88,7 @@ const ArtworkDetail = () => {
     if (identifier) {
       return identifier;
     }
-    
+
     // ✅ Fallback: Extract from JWT token
     const token = localStorage.getItem('token') || sessionStorage.getItem('token');
     if (token) {
@@ -100,7 +103,7 @@ const ArtworkDetail = () => {
         console.error('Error decoding token:', error);
       }
     }
-    
+
     return null;
   };
 
@@ -111,124 +114,134 @@ const ArtworkDetail = () => {
 
   // drmfrontend/src/pages/ArtworkDetail.jsx - Line 108-208
 
-useEffect(() => {
-  const fetchArtworkData = async () => {
-    if (!tokenId) {
-      setIsLoading(false);
-      return;
-    }
+  useEffect(() => {
+    const fetchArtworkData = async () => {
+      if (!tokenId) {
+        setIsLoading(false);
+        return;
+      }
 
-    setIsLoading(true);
-    try {
-      // ✅ Fetch both artwork and blockchain data
-      const [artworkRes, blockchainRes] = await Promise.allSettled([
-        artworksAPI.getByTokenId(tokenId),
-        artworksAPI.getBlockchainInfo(tokenId),
-      ]);
+      setIsLoading(true);
+      try {
+        // ✅ Fetch both artwork and blockchain data
+        const [artworkRes, blockchainRes] = await Promise.allSettled([
+          artworksAPI.getByTokenId(tokenId),
+          artworksAPI.getBlockchainInfo(tokenId),
+        ]);
 
-      let artworkData = null;
-      let blockchainData = null;
+        let artworkData = null;
+        let blockchainData = null;
 
-      // Handle artwork data
-      if (artworkRes.status === "fulfilled") {
-        const artworkResponse = artworkRes.value;
-        if (artworkResponse && artworkResponse.data) {
-          artworkData = artworkResponse.data;
-          setArtwork(artworkData);
-          
-          // ✅ Log artwork ownership data for debugging
-          console.log('📦 Artwork Data Loaded:', {
-            token_id: artworkData.token_id,
-            owner_id: artworkData.owner_id,
-            creator_id: artworkData.creator_id,
-            owner_address: artworkData.owner_address,
-            payment_method: artworkData.payment_method,
-            current_userIdentifier: userIdentifier
-          });
+        // Handle artwork data
+        if (artworkRes.status === "fulfilled") {
+          const artworkResponse = artworkRes.value;
+          if (artworkResponse && artworkResponse.data) {
+            artworkData = artworkResponse.data;
+            setArtwork(artworkData);
+
+            // ✅ Log artwork ownership data for debugging
+            console.log('📦 Artwork Data Loaded:', {
+              token_id: artworkData.token_id,
+              owner_id: artworkData.owner_id,
+              creator_id: artworkData.creator_id,
+              owner_address: artworkData.owner_address,
+              payment_method: artworkData.payment_method,
+              current_userIdentifier: userIdentifier
+            });
+
+            // ✅ Log view event to DRM analytics
+            try {
+              const token = localStorage.getItem("token") || sessionStorage.getItem("token") || "";
+              const API_BASE = import.meta.env.VITE_BASE_URL_BACKEND || "http://localhost:8000/api/v1";
+              fetch(`${API_BASE}/drm/usage/view/${artworkData.token_id}`, {
+                method: 'POST',
+                headers: token ? { Authorization: `Bearer ${token}` } : {}
+              }).catch(e => console.error("Silent fail on view log:", e));
+            } catch (e) {}
+          } else {
+            console.error("Invalid artwork response:", artworkResponse);
+            setArtwork(null);
+          }
         } else {
-          console.error("Invalid artwork response:", artworkResponse);
+          console.error("❌ Failed to fetch artwork:", artworkRes.reason);
           setArtwork(null);
         }
-      } else {
-        console.error("❌ Failed to fetch artwork:", artworkRes.reason);
+
+        // Handle blockchain data
+        if (blockchainRes.status === "fulfilled") {
+          blockchainData = blockchainRes.value;
+          console.log("✅ Blockchain data received:", blockchainData);
+
+          // Validate blockchain data before setting
+          if (
+            blockchainData.error ||
+            blockchainData.blockchain_status === "error"
+          ) {
+            console.warn("⚠️ Blockchain data has errors:", blockchainData.error);
+            setBlockchainInfo(blockchainData);
+          } else {
+            setBlockchainInfo(blockchainData);
+          }
+        } else {
+          console.warn("⚠️ Failed to fetch blockchain data:", blockchainRes.reason);
+          // ✅ Create fallback blockchain data from artwork
+          const fallbackBlockchainData = {
+            token_id: parseInt(tokenId),
+            owner: artworkData?.owner_address || artworkData?.owner_id || "Unknown",
+            creator: artworkData?.creator_address || artworkData?.creator_id || "Unknown",
+            royalty_percentage: artworkData?.royalty_percentage || 0,
+            metadata_uri: artworkData?.metadata_uri || "",
+            is_licensed: false,
+            blockchain_status: "fallback",
+            source: "database_fallback",
+          };
+          console.log("📦 Using fallback blockchain data:", fallbackBlockchainData);
+          setBlockchainInfo(fallbackBlockchainData);
+        }
+
+        // Fetch licenses for this artwork
+        try {
+          // Ensure tokenId is an integer
+          const tokenIdInt = parseInt(tokenId, 10);
+          console.log(`🔍 Fetching licenses for artwork token_id: ${tokenIdInt} (original: ${tokenId}, type: ${typeof tokenId})`);
+
+          const licensesResponse = await licensesAPI.getByArtwork(tokenIdInt);
+          console.log("📋 Raw licenses response:", licensesResponse);
+
+          // Handle different response structures
+          let licensesData = [];
+
+          if (licensesResponse?.licenses && Array.isArray(licensesResponse.licenses)) {
+            licensesData = licensesResponse.licenses;
+          } else if (licensesResponse?.data?.licenses && Array.isArray(licensesResponse.data.licenses)) {
+            licensesData = licensesResponse.data.licenses;
+          } else if (Array.isArray(licensesResponse?.data)) {
+            licensesData = licensesResponse.data;
+          } else if (licensesResponse?.data?.data && Array.isArray(licensesResponse.data.data)) {
+            licensesData = licensesResponse.data.data;
+          } else if (Array.isArray(licensesResponse)) {
+            licensesData = licensesResponse;
+          } else {
+            console.warn("⚠️ Unexpected licenses response structure:", licensesResponse);
+          }
+
+          console.log(`✅ Final parsed ${licensesData.length} licenses for artwork ${tokenIdInt}:`, licensesData);
+          setLicenses(licensesData);
+        } catch (licenseError) {
+          console.error("❌ Error fetching licenses:", licenseError);
+          setLicenses([]);
+        }
+      } catch (error) {
+        console.error("Error fetching artwork:", error);
+        toast.error("Failed to load artwork details");
         setArtwork(null);
+      } finally {
+        setIsLoading(false);
       }
+    };
 
-      // Handle blockchain data
-      if (blockchainRes.status === "fulfilled") {
-        blockchainData = blockchainRes.value;
-        console.log("✅ Blockchain data received:", blockchainData);
-
-        // Validate blockchain data before setting
-        if (
-          blockchainData.error ||
-          blockchainData.blockchain_status === "error"
-        ) {
-          console.warn("⚠️ Blockchain data has errors:", blockchainData.error);
-          setBlockchainInfo(blockchainData);
-        } else {
-          setBlockchainInfo(blockchainData);
-        }
-      } else {
-        console.warn("⚠️ Failed to fetch blockchain data:", blockchainRes.reason);
-        // ✅ Create fallback blockchain data from artwork
-        const fallbackBlockchainData = {
-          token_id: parseInt(tokenId),
-          owner: artworkData?.owner_address || artworkData?.owner_id || "Unknown",
-          creator: artworkData?.creator_address || artworkData?.creator_id || "Unknown",
-          royalty_percentage: artworkData?.royalty_percentage || 0,
-          metadata_uri: artworkData?.metadata_uri || "",
-          is_licensed: false,
-          blockchain_status: "fallback",
-          source: "database_fallback",
-        };
-        console.log("📦 Using fallback blockchain data:", fallbackBlockchainData);
-        setBlockchainInfo(fallbackBlockchainData);
-      }
-
-      // Fetch licenses for this artwork
-      try {
-        // Ensure tokenId is an integer
-        const tokenIdInt = parseInt(tokenId, 10);
-        console.log(`🔍 Fetching licenses for artwork token_id: ${tokenIdInt} (original: ${tokenId}, type: ${typeof tokenId})`);
-        
-        const licensesResponse = await licensesAPI.getByArtwork(tokenIdInt);
-        console.log("📋 Raw licenses response:", licensesResponse);
-
-        // Handle different response structures
-        let licensesData = [];
-        
-        if (licensesResponse?.licenses && Array.isArray(licensesResponse.licenses)) {
-          licensesData = licensesResponse.licenses;
-        } else if (licensesResponse?.data?.licenses && Array.isArray(licensesResponse.data.licenses)) {
-          licensesData = licensesResponse.data.licenses;
-        } else if (Array.isArray(licensesResponse?.data)) {
-          licensesData = licensesResponse.data;
-        } else if (licensesResponse?.data?.data && Array.isArray(licensesResponse.data.data)) {
-          licensesData = licensesResponse.data.data;
-        } else if (Array.isArray(licensesResponse)) {
-          licensesData = licensesResponse;
-        } else {
-          console.warn("⚠️ Unexpected licenses response structure:", licensesResponse);
-        }
-
-        console.log(`✅ Final parsed ${licensesData.length} licenses for artwork ${tokenIdInt}:`, licensesData);
-        setLicenses(licensesData);
-      } catch (licenseError) {
-        console.error("❌ Error fetching licenses:", licenseError);
-        setLicenses([]);
-      }
-    } catch (error) {
-      console.error("Error fetching artwork:", error);
-      toast.error("Failed to load artwork details");
-      setArtwork(null);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  fetchArtworkData();
-}, [tokenId, userIdentifier]); // ✅ Re-fetch when userIdentifier changes // ✅ Re-fetch when userIdentifier changes (after login/purchase)
+    fetchArtworkData();
+  }, [tokenId, userIdentifier]); // ✅ Re-fetch when userIdentifier changes // ✅ Re-fetch when userIdentifier changes (after login/purchase)
 
   const copyToClipboard = (text) => {
     if (!text) {
@@ -253,32 +266,32 @@ useEffect(() => {
     }
 
     // Crypto owner check
-    const isCryptoOwner = account && artwork.owner_address && 
+    const isCryptoOwner = account && artwork.owner_address &&
       account.toLowerCase() === artwork.owner_address.toLowerCase();
-    
+
     // ✅ PayPal owner check (owner_id) - this is the current owner after purchase
     // ✅ Use multiple comparison methods to handle different ID formats
     let isPayPalOwner = false;
     if (userIdentifier && artwork.owner_id) {
       const userIdStr = String(userIdentifier).trim();
       const ownerIdStr = String(artwork.owner_id).trim();
-      
+
       // Direct string comparison
       isPayPalOwner = userIdStr === ownerIdStr;
-      
+
       // ✅ Also try ObjectId comparison (remove ObjectId wrapper if present)
       if (!isPayPalOwner) {
         const userIdClean = userIdStr.replace(/^ObjectId\(|\)$/g, '');
         const ownerIdClean = ownerIdStr.replace(/^ObjectId\(|\)$/g, '');
         isPayPalOwner = userIdClean === ownerIdClean;
       }
-      
+
       // ✅ Also try comparing last 24 chars (MongoDB ObjectId length)
       if (!isPayPalOwner && userIdStr.length >= 24 && ownerIdStr.length >= 24) {
         isPayPalOwner = userIdStr.slice(-24) === ownerIdStr.slice(-24);
       }
     }
-    
+
     // ✅ Only check creator_id if owner_id is not set (initial state before first sale)
     // After purchase, owner_id will be set to buyer's ID, so creator check should not apply
     let isPayPalCreator = false;
@@ -286,16 +299,16 @@ useEffect(() => {
       const userIdStr = String(userIdentifier).trim();
       const creatorIdStr = String(artwork.creator_id).trim();
       isPayPalCreator = userIdStr === creatorIdStr;
-      
+
       if (!isPayPalCreator) {
         const userIdClean = userIdStr.replace(/^ObjectId\(|\)$/g, '');
         const creatorIdClean = creatorIdStr.replace(/^ObjectId\(|\)$/g, '');
         isPayPalCreator = userIdClean === creatorIdClean;
       }
     }
-    
+
     const result = isCryptoOwner || isPayPalOwner || isPayPalCreator;
-    
+
     // ✅ Enhanced debug logging
     if (artwork) {
       console.log("🔍 Owner Check Debug (ArtworkDetail):", {
@@ -315,25 +328,25 @@ useEffect(() => {
         comparison_details: {
           userIdStr: userIdentifier ? String(userIdentifier).trim() : 'NULL',
           ownerIdStr: artwork.owner_id ? String(artwork.owner_id).trim() : 'NULL',
-          direct_match: userIdentifier && artwork.owner_id ? 
+          direct_match: userIdentifier && artwork.owner_id ?
             String(userIdentifier).trim() === String(artwork.owner_id).trim() : false
         }
       });
     }
-    
+
     return result;
   })();
 
   // Format price display based on user type
   const formatPrice = (price) => {
     if (!price && price !== 0) return 'Not set';
-    
+
     if (hasPayPal && !hasWallet) {
       // PayPal users see USD
       const usdAmount = CurrencyConverter.ethToUsd(price);
       return CurrencyConverter.formatUsd(usdAmount);
     }
-    
+
     // Crypto users see both
     const usdAmount = CurrencyConverter.ethToUsd(price);
     return (
@@ -351,12 +364,12 @@ useEffect(() => {
   // Format license fee based on user type
   const formatLicenseFee = (license) => {
     const fee = license.total_amount_eth || license.fee_paid || 0;
-    
+
     if (hasPayPal && !hasWallet) {
       const usdAmount = CurrencyConverter.ethToUsd(fee);
       return CurrencyConverter.formatUsd(usdAmount);
     }
-    
+
     const usdAmount = CurrencyConverter.ethToUsd(fee);
     return `${CurrencyConverter.formatEth(fee)} (≈ ${CurrencyConverter.formatUsd(usdAmount)})`;
   };
@@ -435,7 +448,7 @@ useEffect(() => {
                   {(() => {
                     const isOnChain = ArtworkStatus.isOnChainArtwork(artwork);
                     const label = ArtworkStatus.getRegistrationLabel(artwork);
-                    
+
                     return isOnChain ? (
                       <div className="inline-flex items-center gap-2 bg-blue-100 text-blue-800 px-3 py-1 rounded-full text-sm font-medium">
                         <Wallet className="w-4 h-4" />
@@ -453,11 +466,10 @@ useEffect(() => {
             </div>
             <div className="flex items-center gap-2 flex-wrap">
               <span
-                className={`px-3 py-1 rounded-full text-sm font-medium ${
-                  artwork.is_licensed
+                className={`px-3 py-1 rounded-full text-sm font-medium ${artwork.is_licensed
                     ? "bg-green-100 text-green-800"
                     : "bg-gray-100 text-gray-800"
-                }`}
+                  }`}
               >
                 {artwork.is_licensed ? "Licensed" : "Available for Licensing"}
               </span>
@@ -467,11 +479,10 @@ useEffect(() => {
                 </span>
               )}
               {artwork.payment_method && (
-                <span className={`px-3 py-1 rounded-full text-sm font-medium flex items-center ${
-                  artwork.payment_method === 'paypal'
+                <span className={`px-3 py-1 rounded-full text-sm font-medium flex items-center ${artwork.payment_method === 'paypal'
                     ? 'bg-yellow-100 text-yellow-800'
                     : 'bg-blue-100 text-blue-800'
-                }`}>
+                  }`}>
                   {artwork.payment_method === 'paypal' ? <CreditCard className="w-3 h-3 mr-1" /> : <Wallet className="w-3 h-3 mr-1" />}
                   {artwork.payment_method === 'paypal' ? 'PayPal' : 'Crypto'}
                 </span>
@@ -484,7 +495,7 @@ useEffect(() => {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 p-6">
           {/* Image Section */}
           <div className="lg:sticky lg:top-6 self-start">
-            <div 
+            <div
               className="bg-gray-100 rounded-lg overflow-hidden aspect-square flex items-center justify-center relative image-container"
               style={{
                 userSelect: 'none',
@@ -497,8 +508,8 @@ useEffect(() => {
               {(() => {
                 const baseUrl = import.meta.env.VITE_BASE_URL_BACKEND || '';
                 const cleanBaseUrl = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
-                const imageUrl = artwork.token_id 
-                  ? `${cleanBaseUrl}/artwork/${artwork.token_id}/image`
+                const imageUrl = artwork.token_id
+                  ? `${cleanBaseUrl}/drm/image/${artwork.token_id}`
                   : null;
 
                 return imageUrl ? (
@@ -510,7 +521,7 @@ useEffect(() => {
                         DB
                       </div>
                     </div>
-                    
+
                     {/* Protected Canvas Image */}
                     <ProtectedImage
                       imageUrl={imageUrl}
@@ -523,7 +534,7 @@ useEffect(() => {
                         if (placeholder) placeholder.style.display = 'flex';
                       }}
                     />
-                    
+
                     {/* Error placeholder */}
                     <div className="image-placeholder text-center absolute inset-0 flex flex-col items-center justify-center" style={{ display: 'none' }}>
                       <Palette className="w-12 h-12 text-gray-400 mx-auto mb-2" />
@@ -558,6 +569,53 @@ useEffect(() => {
                 </Link>
               </div>
             )}
+            {/* Download Button — only shown to licensed users / owner */}
+            {isAuthenticated && (
+              <div className="mt-3">
+                <button
+                  onClick={async () => {
+                    try {
+                      const token = localStorage.getItem('token') || sessionStorage.getItem('token');
+                      if (!token) {
+                        toast.error('Please login to download');
+                        return;
+                      }
+                      // Step 1: Get download token
+                      const tokenRes = await axios.post(
+                        `${API_BASE}/drm/download/${artwork.token_id}/token`,
+                        {},
+                        { headers: { Authorization: `Bearer ${token}` } }
+                      );
+                      const data = tokenRes.data;
+                      if (!data.success) {
+                        toast.error(data.error || 'Cannot generate download link');
+                        return;
+                      }
+
+                      // Step 2: Trigger download using signed token
+                      const downloadUrl = `${API_BASE}/drm/download/${artwork.token_id}?token=${encodeURIComponent(data.download_token)}`;
+                      const a = document.createElement('a');
+                      a.href = downloadUrl;
+                      a.download = `${artwork.title || 'artwork'}.jpg`;
+                      document.body.appendChild(a);
+                      a.click();
+                      document.body.removeChild(a);
+
+                      toast.success(
+                        `Download started! ${data.downloads_remaining} downloads remaining this hour.`,
+                        { duration: 3000, icon: '⬇️' }
+                      );
+                    } catch (err) {
+                      const msg = err?.response?.data?.detail || 'Download failed';
+                      toast.error(msg);
+                    }
+                  }}
+                  className="w-full flex items-center justify-center bg-green-600 hover:bg-green-700 text-white py-3 px-4 rounded-lg font-medium transition-colors"
+                >
+                  ⬇️ Download Artwork
+                </button>
+              </div>
+            )}
             {isAuthenticated && isOwner && (
               <div className="mt-6">
                 <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
@@ -577,21 +635,19 @@ useEffect(() => {
             {/* Tabs */}
             <div className="flex border-b border-gray-200 mb-6">
               <button
-                className={`py-3 px-6 font-medium text-sm border-b-2 transition-colors ${
-                  activeTab === "details"
+                className={`py-3 px-6 font-medium text-sm border-b-2 transition-colors ${activeTab === "details"
                     ? "border-purple-600 text-purple-600"
                     : "border-transparent text-gray-500 hover:text-gray-700"
-                }`}
+                  }`}
                 onClick={() => setActiveTab("details")}
               >
                 Details
               </button>
               <button
-                className={`py-3 px-6 font-medium text-sm border-b-2 transition-colors ${
-                  activeTab === "licenses"
+                className={`py-3 px-6 font-medium text-sm border-b-2 transition-colors ${activeTab === "licenses"
                     ? "border-purple-600 text-purple-600"
                     : "border-transparent text-gray-500 hover:text-gray-700"
-                }`}
+                  }`}
                 onClick={() => setActiveTab("licenses")}
               >
                 Licenses ({licensesArray.length})
@@ -621,6 +677,32 @@ useEffect(() => {
                     </div>
                   </div>
                 )}
+
+                {/* Available Licenses */}
+                <div>
+                  <h3 className="text-lg font-semibold text-gray-900 mb-3 flex items-center">
+                    <Shield className="w-5 h-5 mr-2 text-blue-600" />
+                    Available Licenses
+                  </h3>
+                  <div className="bg-blue-50 rounded-lg p-4">
+                    <div className="flex flex-wrap gap-2">
+                      {artwork.available_license_types?.map((type) => (
+                        <span key={type} className="px-2 py-1 bg-white border border-blue-200 rounded text-xs text-blue-800 font-medium">
+                          {type.replace(/_/g, ' ')}
+                        </span>
+                      )) || <span className="text-gray-500 text-sm">All standard licenses available</span>}
+                    </div>
+                    
+                    {artwork.responsible_use_addon?.enabled && (
+                      <div className="mt-4 p-2 bg-blue-100 border border-blue-200 rounded-lg flex items-center">
+                        <CheckCircle className="w-4 h-4 text-blue-600 mr-2" />
+                        <span className="text-sm font-semibold text-blue-800">
+                          Responsible Use Add-on Available
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </div>
 
                 {/* Creator Info */}
                 <div>
@@ -946,20 +1028,18 @@ useEffect(() => {
                           </div>
                           <div className="flex items-center gap-2">
                             <span
-                              className={`px-2 py-1 text-xs rounded-full ${
-                                license.is_active
+                              className={`px-2 py-1 text-xs rounded-full ${license.is_active
                                   ? "bg-green-100 text-green-800"
                                   : "bg-gray-100 text-gray-800"
-                              }`}
+                                }`}
                             >
                               {license.is_active ? "Active" : "Inactive"}
                             </span>
                             {license.payment_method && (
-                              <span className={`px-2 py-1 text-xs rounded-full flex items-center ${
-                                license.payment_method === 'paypal'
+                              <span className={`px-2 py-1 text-xs rounded-full flex items-center ${license.payment_method === 'paypal'
                                   ? 'bg-yellow-100 text-yellow-800'
                                   : 'bg-blue-100 text-blue-800'
-                              }`}>
+                                }`}>
                                 {license.payment_method === 'paypal' ? <CreditCard className="w-3 h-3 mr-1" /> : <Wallet className="w-3 h-3 mr-1" />}
                                 {license.payment_method === 'paypal' ? 'PayPal' : 'Crypto'}
                               </span>
@@ -975,7 +1055,7 @@ useEffect(() => {
                               const isPayPal = license.payment_method === "paypal";
                               const buyerEmail = license.buyer_email;
                               const licenseeAddress = license.licensee_address || license.buyer_address;
-                              
+
                               if (isPayPal && buyerEmail) {
                                 return (
                                   <p className="truncate" title={buyerEmail}>
@@ -996,12 +1076,7 @@ useEffect(() => {
                               }
                             })()}
                           </div>
-                          {license.end_date && (
-                            <div>
-                              <span className="text-gray-600">Valid Until:</span>
-                              <p>{formatDate(license.end_date)}</p>
-                            </div>
-                          )}
+                          {/* Expire date removed as part of Perpetual model */}
                         </div>
 
                         <div className="flex justify-between items-center pt-3 border-t border-gray-200">
@@ -1024,14 +1099,12 @@ useEffect(() => {
                           )}
                         </div>
 
-                        {license.duration_days && (
                           <div className="mt-2 pt-2 border-t border-gray-200">
                             <span className="text-xs text-gray-600">Duration: </span>
                             <span className="text-xs font-medium text-gray-900">
-                              {license.duration_days} days
+                              {license.duration_days >= 36500 ? "Perpetual (Unlimited)" : `${license.duration_days} days`}
                             </span>
                           </div>
-                        )}
                       </div>
                     ))}
                   </div>

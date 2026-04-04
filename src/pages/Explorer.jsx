@@ -79,7 +79,7 @@ const ArtworkCard = memo(({ artwork, currentAccount, isRecommended, currentUserI
     if (artwork.token_id) {
       const baseUrl = import.meta.env.VITE_BASE_URL_BACKEND || '';
       const cleanBaseUrl = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
-      return `${cleanBaseUrl}/artwork/${artwork.token_id}/image`;
+      return `${cleanBaseUrl}/drm/image/${artwork.token_id}`;
     }
     return null;
   }, [artwork.token_id]);

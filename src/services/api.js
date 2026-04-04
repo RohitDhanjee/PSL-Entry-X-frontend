@@ -575,10 +575,54 @@ export const adminAPI = {
       .get("/auth/admin/stats")
       .then((res) => res.data)
       .catch((error) => handleApiError(error, "Get admin stats")),
+
+  getLicenseConfig: async () => {
+    try {
+      const response = await api.get("/admin/license-config");
+      return response.data;
+    } catch (error) {
+      throw handleApiError(error, "Fetch license configuration");
+    }
+  },
+
+  updateLicenseConfig: async (configData) => {
+    try {
+      const response = await api.post("/admin/license-config", configData);
+      return response.data;
+    } catch (error) {
+      throw handleApiError(error, "Update license configuration");
+    }
+  },
+};
+
+export const usageAPI = {
+  getStats: async (tokenId, days = 30) => {
+    try {
+      const response = await api.get(`/drm/usage/stats/${tokenId}`, { params: { days } });
+      return response.data;
+    } catch (error) {
+      if (error.response?.status === 404 || error.response?.status === 403) {
+        // Return structured zero-data if not found or no stats yet, avoid throwing error
+        return { success: true, stats: { total_views: 0, total_downloads: 0, screenshot_attempts: 0 } };
+      }
+      handleApiError(error, `Fetch usage stats for ${tokenId}`);
+      throw error;
+    }
+  }
 };
 
 // Enhanced artworksAPI with better error handling
 export const artworksAPI = {
+  update: async (tokenId, data) => {
+    try {
+      const response = await api.put(`/artwork/${tokenId}`, data);
+      return response.data;
+    } catch (error) {
+      handleApiError(error, `Update artwork ${tokenId}`);
+      throw error;
+    }
+  },
+
   checkDuplicates: async (formData) => {
     try {
       const response = await api.post("/artwork/check-duplicates", formData, {
@@ -615,22 +659,6 @@ export const artworksAPI = {
     } catch (error) {
       handleApiError(error, "List artwork for sale");
       throw error; // Re-throw to allow frontend to handle
-    }
-  },
-
-  delist: async (tokenId) => {
-    try {
-      const response = await api.post(`/artwork/${tokenId}/delist`);
-      return response.data;
-    } catch (error) {
-      handleApiError(error, "Delist artwork");
-    }
-  }, delist: async (tokenId) => {
-    try {
-      const response = await api.post(`/artwork/${tokenId}/delist`);
-      return response.data;
-    } catch (error) {
-      handleApiError(error, "Delist artwork");
     }
   },
 
@@ -1234,19 +1262,6 @@ export const licensesAPI = {
     }
   },
 
-  // Get license prices for specific artwork
-  getPricesForArtwork: async (tokenId) => {
-    try {
-      const response = await api.get(`/license/prices/artwork/${tokenId}`);
-      return response.data;
-    } catch (error) {
-      console.error(
-        `Failed to get license prices for artwork ${tokenId}:`,
-        error
-      );
-      return { success: false, error: error.message };
-    }
-  },
 
   // Calculate license price
   calculatePrice: async (artworkPrice, licenseType) => {
@@ -1387,34 +1402,23 @@ export const licensesAPI = {
   },
 
   // Get license prices
-  getPrices: async () => {
+  getPrices: async (artworkPrice = null, tokenId = null) => {
     try {
-      const response = await api.get("/license/prices");
+      const params = {};
+      if (artworkPrice) params.artwork_price = artworkPrice;
+      if (tokenId) params.token_id = tokenId;
+      
+      const response = await api.get("/license/prices", { params });
       return response.data;
     } catch (error) {
       console.error("Failed to get license prices:", error);
       return {
         success: false,
-        prices: {
-          LINK_ONLY: {
-            price_eth: 0.01,
-            platform_fee_eth: 0.0005,
-            actual_amount_eth: 0.0095,
-          },
-          ACCESS_WITH_WM: {
-            price_eth: 0.05,
-            platform_fee_eth: 0.0025,
-            actual_amount_eth: 0.0475,
-          },
-          FULL_ACCESS: {
-            price_eth: 0.1,
-            platform_fee_eth: 0.005,
-            actual_amount_eth: 0.095,
-          },
-        },
+        prices: {},
       };
     }
   },
+
 
   // Revoke license
   revoke: async (licenseId) => {

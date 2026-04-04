@@ -24,43 +24,37 @@ export const useCanvasImage = (imageUrl) => {
         setIsLoading(true);
         setError(null);
 
-        // ✅ NEW: Construct signed image URL for multi-resolution protection
-        // First try to get a signed token, then fetch the image with it
+        // ✅ Use DRM image endpoint for access-controlled serving
+        // The /api/v1/drm/image/{tokenId} endpoint handles watermarking
+        // and access control server-side, so we just fetch directly.
         let finalImageUrl = imageUrl;
 
-        // Extract token_id from URL if it's our backend image endpoint
-        const imageEndpointMatch = imageUrl?.match(/\/artwork\/(\d+)\/image/);
-        if (imageEndpointMatch) {
-          const tokenId = imageEndpointMatch[1];
-          const baseUrl = imageUrl.split('/api/v1/artwork')[0];
-
-          try {
-            // Request signed token for medium-resolution access
-            const tokenResponse = await fetch(`${baseUrl}/api/v1/artwork/${tokenId}/image-token`, {
-              credentials: 'omit',
-              mode: 'cors'
-            });
-
-            if (tokenResponse.ok) {
-              const tokenData = await tokenResponse.json();
-              // Use the signed URL with token
-              finalImageUrl = `${baseUrl}${tokenData.image_url}`;
-              console.log('🔓 Got signed image token, using medium resolution');
-            } else {
-              console.log('⚠️ Could not get image token, will receive low resolution');
-            }
-          } catch (tokenErr) {
-            console.log('⚠️ Token fetch failed, will receive low resolution:', tokenErr.message);
+        // If the URL already points to the DRM endpoint, use it as-is
+        // Otherwise, try to construct the DRM URL from token_id
+        const drmEndpointMatch = imageUrl?.match(/\/drm\/image\/(\d+)/);
+        if (!drmEndpointMatch) {
+          // Fallback: try to extract token_id from old-style URL
+          const imageEndpointMatch = imageUrl?.match(/\/artwork\/(\d+)\/image/);
+          if (imageEndpointMatch) {
+            const tokenId = imageEndpointMatch[1];
+            const baseUrl = imageUrl.split('/artwork')[0];
+            finalImageUrl = `${baseUrl}/drm/image/${tokenId}`;
+            console.log('🔒 Redirecting to DRM image endpoint');
           }
         }
 
-        // Fetch image using the (possibly signed) URL
+        // Add auth token if available (for access-level detection)
+        const authToken = localStorage.getItem('token') || sessionStorage.getItem('token');
+        const fetchHeaders = { 'Accept': 'image/*' };
+        if (authToken) {
+          fetchHeaders['Authorization'] = `Bearer ${authToken}`;
+        }
+
+        // Fetch image using the DRM endpoint
         const response = await fetch(finalImageUrl, {
           credentials: 'omit',
           mode: 'cors',
-          headers: {
-            'Accept': 'image/*'
-          }
+          headers: fetchHeaders
         });
 
         if (!response.ok) {

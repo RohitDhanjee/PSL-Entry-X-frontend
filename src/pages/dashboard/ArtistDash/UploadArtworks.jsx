@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { yupResolver } from "@hookform/resolvers/yup";
@@ -27,9 +27,11 @@ import {
   CircularProgress,
   Box,
   Typography,
+  MenuItem,
+  Switch,
+  FormControlLabel,
   FormControl,
   Select,
-  MenuItem,
 } from "@mui/material";
 import { useWeb3 } from "../../../context/Web3Context";
 import { useAuth } from "../../../context/AuthContext";
@@ -180,6 +182,19 @@ const UploadArtworks = () => {
   const [validationError, setValidationError] = useState(null);
   const [existingArtworkDetails, setExistingArtworkDetails] = useState(null);
   const [registrationMethod, setRegistrationMethod] = useState("on-chain"); // NEW: "on-chain" or "off-chain"
+  const [responsibleUseAddon, setResponsibleUseAddon] = useState(false); // NEW: Addon state
+  
+  // ✅ NEW: Ref for auto-scroll
+  const addonRef = useRef(null);
+
+  // ✅ NEW: Auto-scroll effect - when enabled OR when validation passed and we land on this step
+  useEffect(() => {
+    if (responsibleUseAddon && addonRef.current) {
+      setTimeout(() => {
+        addonRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 100);
+    }
+  }, [responsibleUseAddon]);
 
   const {
     register,
@@ -1020,6 +1035,7 @@ const UploadArtworks = () => {
       formData.append("style_category", data.style_category);
       formData.append("subject_category", data.subject_category);
       formData.append("ai_model", selectedAIModel);
+      formData.append("responsible_use_addon", responsibleUseAddon.toString());
       formData.append("image", compressedImage, data.image.name);
 
       // Add other category fields if they exist
@@ -1986,6 +2002,62 @@ const UploadArtworks = () => {
             </p>
           </div>
         )}
+
+      {/* Responsible Use Addon Switch - REDESIGNED */}
+      <div 
+        ref={addonRef}
+        className={`p-6 rounded-2xl border-2 transition-all duration-300 ${
+          responsibleUseAddon 
+            ? "bg-purple-50 border-purple-200 shadow-md transform scale-[1.01]" 
+            : "bg-gray-50 border-gray-100 opacity-80 hover:opacity-100"
+        }`}
+      >
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex-1">
+            <div className="flex items-center gap-3 mb-2">
+              <div className={`p-2 rounded-lg transition-colors ${
+                responsibleUseAddon ? "bg-purple-600 text-white" : "bg-gray-200 text-gray-500"
+              }`}>
+                <Shield size={20} />
+              </div>
+              <h4 className={`text-lg font-bold transition-colors ${
+                responsibleUseAddon ? "text-purple-900" : "text-gray-700"
+              }`}>
+                Responsible Use Addon
+              </h4>
+              {responsibleUseAddon && (
+                <span className="bg-purple-600 text-white text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider animate-pulse">
+                  Enabled
+                </span>
+              )}
+            </div>
+            <p className={`text-sm leading-relaxed transition-colors ${
+              responsibleUseAddon ? "text-purple-700" : "text-gray-500"
+            }`}>
+              Allow your artwork to be used for responsible AI training and non-commercial ethical usage. 
+              This helps build a safer creative ecosystem while earning you a small additional surcharge.
+            </p>
+          </div>
+          <div className="flex flex-col items-center gap-2">
+            <Switch
+              checked={responsibleUseAddon}
+              onChange={(e) => setResponsibleUseAddon(e.target.checked)}
+              color="secondary"
+              className="transform scale-125"
+            />
+            <span className="text-[10px] font-bold text-gray-400 uppercase">
+              {responsibleUseAddon ? "Active" : "Off"}
+            </span>
+          </div>
+        </div>
+        
+        {responsibleUseAddon && (
+          <div className="mt-4 pt-4 border-t border-purple-100 flex items-center gap-2 text-xs text-purple-600 font-medium animate-in slide-in-from-top-2">
+            <CheckCircle size={14} />
+            Addon will be registered on the blockchain with your artwork.
+          </div>
+        )}
+      </div>
 
       {/* Validation Summary */}
       {(duplicateCheck || aiClassification) && (

@@ -1,13 +1,14 @@
 import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import { useAuth } from '../../../context/AuthContext';
 import { useWeb3 } from '../../../context/Web3Context';
-import { artworksAPI } from '../../../services/api';
-import { Palette, ArrowRight, X, Wallet, Loader, Database } from 'lucide-react';
+import { artworksAPI, usageAPI } from '../../../services/api';
+import { Palette, ArrowRight, X, Wallet, Loader, Database, Eye, Download, Camera, Shield, Check, Info, Zap } from 'lucide-react';
 import { UserIdentifier, CurrencyConverter, ArtworkStatus } from '../../../utils/currencyUtils';
 import LoadingSpinner from '../../../components/common/LoadingSpinner';
 import toast from 'react-hot-toast';
 import { Link, useNavigate } from 'react-router-dom';
 import { useImageProtection } from '../../../hooks/useImageProtection';
+import ProtectedImage from '../../../components/common/ProtectedImage';
 
 // Simple in-memory cache with TTL (Time To Live)
 const artworksCache = new Map();
@@ -232,13 +233,22 @@ const OptimizedImage = React.memo(({ src, alt, className, priority = false }) =>
     imageLoadingManager.finishLoading(src, false);
   }, [src]);
 
+  // ProtectedImage handles its own loading state natively or via Canvas,
+  // so we can mark this wrapper as "loaded" immediately once src is set,
+  // freeing up concurrency slots in the manager.
+  useEffect(() => {
+    if (imageSrc && !hasError) {
+      handleLoad();
+    }
+  }, [imageSrc, hasError, handleLoad]);
+
   return (
     <div 
       ref={imgRef} 
       className={`${className} image-container`}
       onContextMenu={(e) => e.preventDefault()}
       onDragStart={(e) => e.preventDefault()}
-      onSelectStart={(e) => e.preventDefault()}
+      onSelect={(e) => e.preventDefault()}
       style={{
         userSelect: 'none',
         WebkitUserSelect: 'none',
@@ -267,34 +277,11 @@ const OptimizedImage = React.memo(({ src, alt, className, priority = false }) =>
             onContextMenu={(e) => e.preventDefault()}
           />
           
-          <img
-            src={imageSrc}
+          <ProtectedImage
+            imageUrl={imageSrc}
             alt={alt}
-            className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-300 relative z-0 ${isLoading ? 'opacity-0' : 'opacity-100'
-              }`}
-            style={{
-              willChange: isLoading ? 'opacity' : 'auto', // CSS performance hint
-              contentVisibility: 'auto', // Browser optimization
-              userSelect: 'none',
-              WebkitUserSelect: 'none',
-              MozUserSelect: 'none',
-              msUserSelect: 'none',
-              WebkitTouchCallout: 'none',
-              pointerEvents: 'auto'
-            }}
-            draggable={false}
-            onContextMenu={(e) => e.preventDefault()}
-            onDragStart={(e) => e.preventDefault()}
-            onSelectStart={(e) => e.preventDefault()}
-            onLoad={handleLoad}
+            className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-300 relative z-0 ${isLoading ? 'opacity-0' : 'opacity-100'}`}
             onError={handleError}
-            loading={priority ? 'eager' : 'lazy'}
-            decoding="async"
-            fetchPriority={priority ? 'high' : 'auto'}
-            // Add referrer policy for better caching
-            referrerPolicy="no-referrer-when-downgrade"
-            // Importance hint for browser (legacy, fetchPriority is preferred)
-            importance={priority ? 'high' : 'low'}
           />
         </>
       )}
@@ -323,7 +310,8 @@ const ArtworkCardItem = React.memo(({
   registrationStep,
   formatDate,
   formatPrice,
-  imagePriority = false
+  imagePriority = false,
+  onOpenAddonSettings // ✅ NEW: Prop to open settings modal
 }) => {
   // ✅ Add useAuth hook to get user
   const { user } = useAuth();
@@ -334,7 +322,9 @@ const ArtworkCardItem = React.memo(({
   const formattedDate = useMemo(() => formatDate(artwork.created_at), [artwork.created_at, formatDate]);
   const formattedPriceValue = useMemo(() => formatPrice(artwork), [artwork, formatPrice]);
   const imageUrl = useMemo(() => {
-    return artwork.token_id ? `${baseUrl}/artwork/${artwork.token_id}/image` : null;
+    if (!artwork.token_id) return null;
+    const cleanBaseUrl = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
+    return `${cleanBaseUrl}/drm/image/${artwork.token_id}`;
   }, [artwork.token_id, baseUrl]);
   const isOnChain = useMemo(() => ArtworkStatus.isOnChainArtwork(artwork), [artwork.is_on_chain, artwork.token_id]);
   const artworkKey = useMemo(() => {
@@ -345,6 +335,35 @@ const ArtworkCardItem = React.memo(({
     return registeringArtworkId === artworkId;
   }, [registeringArtworkId, artwork.id, artwork._id, artwork.token_id]);
 
+  // ✅ Fetch and store usage stats
+  const [stats, setStats] = useState({ views: 0, downloads: 0, screenshots: 0, isLoading: true });
+
+  useEffect(() => {
+    let isMounted = true;
+    const fetchStats = async () => {
+      try {
+        const tokenId = artwork.token_id || artwork.id;
+        if (!tokenId) return;
+        
+        const response = await usageAPI.getStats(tokenId);
+        if (isMounted && response?.success) {
+          setStats({
+            views: response.stats?.total_views || 0,
+            downloads: response.stats?.total_downloads || 0,
+            screenshots: response.stats?.screenshot_attempts || 0,
+            isLoading: false
+          });
+        } else if (isMounted) {
+          setStats(prev => ({ ...prev, isLoading: false }));
+        }
+      } catch (error) {
+        if (isMounted) setStats(prev => ({ ...prev, isLoading: false }));
+      }
+    };
+    fetchStats();
+    return () => { isMounted = false; };
+  }, [artwork.token_id, artwork.id]);
+
   return (
     <div
       key={artworkKey}
@@ -354,12 +373,38 @@ const ArtworkCardItem = React.memo(({
         {imageUrl ? (
           <>
             {/* DB Badge - indicates image is fetched from database */}
-            <div className="absolute top-2 right-2 z-20">
-              <div className="bg-blue-500 text-white text-xs px-2 py-1 rounded-full flex items-center shadow-md">
+            <div className="absolute top-2 right-12 z-20">
+              <div className="bg-blue-500 text-white text-[10px] px-2 py-0.5 rounded-full flex items-center shadow-sm border border-blue-400">
                 <Database className="w-3 h-3 mr-1" />
                 DB
               </div>
             </div>
+            
+            {/* Responsible Use Badge (if enabled) */}
+            {artwork.responsible_use_addon === true && (
+              <div className="absolute top-2 left-2 z-20">
+                <div className="bg-purple-600 text-white text-[10px] px-2 py-0.5 rounded-full flex items-center shadow-md border border-purple-400">
+                  <Shield className="w-2.5 h-2.5 mr-1" />
+                  RESPONSIBLE USE
+                </div>
+              </div>
+            )}
+
+            {/* ✅ NEW: Floating Addon Settings Button (Direct Access) */}
+            <div className="absolute top-2 right-2 z-20">
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  onOpenAddonSettings(artwork);
+                }}
+                className="p-2 bg-white/90 backdrop-blur-sm rounded-full text-purple-600 hover:bg-purple-600 hover:text-white shadow-lg transition-all transform hover:scale-110 active:scale-95 border border-purple-100"
+                title="Manage Addons"
+              >
+                <Shield className="w-4 h-4" />
+              </button>
+            </div>
+            
             <OptimizedImage
               src={imageUrl}
               alt={artwork.title || `Artwork ${artwork.token_id || artwork.id}`}
@@ -433,6 +478,28 @@ const ArtworkCardItem = React.memo(({
               </p>
             </div>
           )}
+        </div>
+
+        {/* Usage Stats Breakdown */}
+        <div className="flex justify-between items-center mb-5 py-3 border-t border-b border-gray-100 bg-gray-50 rounded-lg px-2">
+          <div className="flex flex-col items-center flex-1" title="Total Views">
+            <Eye className="w-4 h-4 text-blue-500 mb-1" />
+            <span className="text-xs font-semibold text-gray-700">
+              {stats.isLoading ? <Loader className="w-3 h-3 animate-spin"/> : stats.views}
+            </span>
+          </div>
+          <div className="flex flex-col items-center flex-1 border-l border-r border-gray-200" title="Total Downloads">
+            <Download className="w-4 h-4 text-green-500 mb-1" />
+            <span className="text-xs font-semibold text-gray-700">
+              {stats.isLoading ? <Loader className="w-3 h-3 animate-spin"/> : stats.downloads}
+            </span>
+          </div>
+          <div className="flex flex-col items-center flex-1" title="Screenshot Attempts Blocked">
+            <Camera className="w-4 h-4 text-red-500 mb-1" />
+            <span className="text-xs font-semibold text-gray-700">
+              {stats.isLoading ? <Loader className="w-3 h-3 animate-spin"/> : stats.screenshots}
+            </span>
+          </div>
         </div>
 
         {/* Action buttons stacked vertically */}
@@ -560,6 +627,10 @@ const MyArtworks = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [registeringArtworkId, setRegisteringArtworkId] = useState(null);
   const [registrationStep, setRegistrationStep] = useState(null);
+  
+  // NEW: Addon settings state
+  const [addonModalOpen, setAddonModalOpen] = useState(false);
+  const [isUpdatingAddon, setIsUpdatingAddon] = useState(false);
 
   const lastFetchedUserId = useRef(null);
   const isInitialMount = useRef(true);
@@ -790,6 +861,54 @@ const MyArtworks = () => {
       return () => clearTimeout(timeoutId);
     }
   }, [isAuthenticated, userIdentifier, isLoading, fetchArtworks, user]);
+
+  // NEW: Addon settings handlers
+  const openAddonModal = useCallback((artwork) => {
+    setSelectedArtwork(artwork);
+    setAddonModalOpen(true);
+  }, []);
+
+  const handleUpdateAddon = async (enabled) => {
+    if (!selectedArtwork) return;
+    
+    setIsUpdatingAddon(true);
+    const tokenId = selectedArtwork.token_id;
+    
+    try {
+      const loadingToast = toast.loading(`${enabled ? 'Enabling' : 'Disabling'} Responsible Use addon...`);
+      
+      const response = await artworksAPI.update(tokenId, {
+        responsible_use_addon: enabled
+      });
+      
+      toast.dismiss(loadingToast);
+      
+      if (response) {
+        toast.success(`Responsible Use addon ${enabled ? 'enabled' : 'disabled'}!`);
+        
+        // Update local state to reflect change immediately
+        setArtworks(prevArtworks => 
+          prevArtworks.map(art => 
+            art.token_id === tokenId 
+              ? { ...art, responsible_use_addon: enabled } 
+              : art
+          )
+        );
+        
+        // Invalidate cache
+        if (userIdentifier) {
+          artworksCache.delete(`artworks-${userIdentifier}`);
+        }
+        
+        setAddonModalOpen(false);
+      }
+    } catch (error) {
+      console.error("Update addon error:", error);
+      toast.error(error.response?.data?.detail || "Failed to update addon preference");
+    } finally {
+      setIsUpdatingAddon(false);
+    }
+  };
 
   // Memoized callback handlers
   const openResaleModal = useCallback((artwork) => {
@@ -1022,6 +1141,7 @@ const MyArtworks = () => {
               formatDate={formatDate}
               formatPrice={formatPrice}
               imagePriority={index < 6} // Load first 6 images immediately (priority)
+              onOpenAddonSettings={openAddonModal} // ✅ NEW
             />
           ))}
         </div>
@@ -1111,6 +1231,122 @@ const MyArtworks = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* NEW: Responsible Use Addon Settings Modal */}
+      {addonModalOpen && (
+        <div
+          className="fixed inset-0 z-[10000] overflow-y-auto flex items-center justify-center bg-black/60 backdrop-blur-sm px-4 py-6"
+          style={{ zIndex: 10000 }}
+          onClick={() => setAddonModalOpen(false)}
+        >
+          <div
+            className="bg-white rounded-2xl p-0 w-full max-w-md shadow-2xl relative animate-in fade-in zoom-in duration-200 overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header with better styling */}
+            <div className="bg-purple-600 p-4 flex justify-between items-center text-white">
+              <div className="flex items-center gap-2">
+                <Shield className="w-5 h-5" />
+                <h3 className="text-lg font-bold">Addon Settings</h3>
+              </div>
+              <button
+                onClick={() => setAddonModalOpen(false)}
+                className="hover:bg-purple-500 rounded-full p-2 transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6">
+
+            {selectedArtwork && (
+              <div className="space-y-6">
+                <div className="p-4 bg-gray-50 rounded-xl border border-gray-100 flex items-center gap-3">
+                  <div className="w-12 h-12 rounded-lg bg-white shadow-sm border border-gray-100 overflow-hidden flex-shrink-0">
+                    <img 
+                      src={`${baseUrl}/drm/image/${selectedArtwork.token_id}`} 
+                      alt="" 
+                      className="w-full h-full object-cover"
+                      onError={(e) => { e.target.src = 'https://via.placeholder.com/100?text=Art'; }}
+                    />
+                  </div>
+                  <div className="overflow-hidden">
+                    <p className="text-sm font-bold text-gray-900 truncate">
+                      {selectedArtwork.title || `#${selectedArtwork.token_id}`}
+                    </p>
+                    <p className="text-xs text-gray-500 mt-0.5">
+                      Token ID: #{selectedArtwork.token_id}
+                    </p>
+                  </div>
+                </div>
+
+                <div className={`group relative p-5 rounded-2xl border-2 transition-all duration-300 ${
+                  selectedArtwork.responsible_use_addon === true 
+                    ? "bg-purple-50 border-purple-200 shadow-inner" 
+                    : "bg-white border-gray-100 hover:border-purple-100"
+                }`}>
+                  <div className="flex-1">
+                    <div className="flex items-center justify-between mb-3">
+                      <div className="flex items-center gap-2">
+                        <div className={`p-1.5 rounded-md ${
+                          selectedArtwork.responsible_use_addon === true ? "bg-purple-600 text-white" : "bg-gray-100 text-gray-400"
+                        }`}>
+                          <Shield className="w-4 h-4" />
+                        </div>
+                        <span className="font-bold text-gray-900">Responsible Use Addon</span>
+                      </div>
+                      {selectedArtwork.responsible_use_addon === true && (
+                        <span className="bg-purple-600 text-white text-[9px] px-2 py-0.5 rounded-full font-bold uppercase tracking-widest">Active</span>
+                      )}
+                    </div>
+                    
+                    <p className="text-sm text-gray-600 leading-relaxed mb-6">
+                      Enable specialized watermarking and responsible AI usage tracking for this piece. 
+                      This helps protect your rights while contributing to ethical AI development.
+                    </p>
+                    
+                    <div className="flex items-center gap-3">
+                      {selectedArtwork.responsible_use_addon === true ? (
+                        <button
+                          onClick={() => handleUpdateAddon(false)}
+                          disabled={isUpdatingAddon}
+                          className="flex-1 py-2.5 px-4 rounded-xl font-bold text-sm border border-red-200 text-red-600 hover:bg-red-50 transition-all active:scale-95 flex items-center justify-center gap-2"
+                        >
+                          {isUpdatingAddon ? (
+                            <Loader className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <>Disable Addon</>
+                          )}
+                        </button>
+                      ) : (
+                        <button
+                          onClick={() => handleUpdateAddon(true)}
+                          disabled={isUpdatingAddon}
+                          className="flex-1 py-2.5 px-4 rounded-xl font-bold text-sm bg-purple-600 text-white hover:bg-purple-700 shadow-md hover:shadow-lg active:scale-95 transition-all flex items-center justify-center gap-2"
+                        >
+                          {isUpdatingAddon ? (
+                            <Loader className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <><Zap className="w-4 h-4" /> Enable Addon</>
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-start gap-3 p-4 bg-blue-50 rounded-xl text-blue-800 border border-blue-100 italic">
+                  <Info className="w-4 h-4 mt-0.5 flex-shrink-0" />
+                  <p className="text-xs leading-relaxed">
+                    Changes apply instantly to future purchases. This does not affect existing licenses.
+                  </p>
+                </div>
+              </div>
+            )}
+            </div>
           </div>
         </div>
       )}
