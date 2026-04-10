@@ -20,6 +20,7 @@ import Piracy from '../pages/dashboard/ArtistDash/Piracy'
 import Wallets from '../pages/dashboard/ArtistDash/Wallet'
 import Settings from '../pages/dashboard/ArtistDash/Settings'
 import DashboardHome from '../pages/dashboard/ArtistDash/DashboardHome'
+import PSLTicketPortal from '../pages/dashboard/ArtistDash/PSLTicketPortal'  // PSL Hackathon
 import AdminHome from '../pages/dashboard/AdminDash/AdminHome'
 import ControlArtworks from '../pages/dashboard/AdminDash/ControlArtworks'
 import UsersManagement from '../pages/dashboard/AdminDash/UserManagement'
@@ -63,9 +64,9 @@ const AppRoutes = () => {
                     <Route path="privacy" element={<PrivacyPolicy />} />
                     <Route path="terms-of-service" element={<TermsOfService />} />
                     <Route path="copyright-policy" element={<CopyrightPolicy />} />
-                    <Route path="sale/:tokenId" element={<SalePage />} />
-                    <Route path="license/:tokenId" element={<LicensePage />} />
-                    <Route path="artwork/:tokenId" element={<ArtworkDetail />} />
+                    <Route path="sale/:artworkId" element={<SalePage />} />
+                    <Route path="license/:artworkId" element={<LicensePage />} />
+                    <Route path="artwork/:artworkId" element={<ArtworkDetail />} />
                     <Route path="/licenses" element={<LicensesPage />} />
                     <Route path="/payment/callback" element={<PayPalCallback />} />
                     <Route path="/payment/cancel" element={<PaymentCancel />} />
@@ -92,6 +93,7 @@ const AppRoutes = () => {
                         <Route path="piracy" element={<Piracy />} />
                         <Route path="wallet" element={<Wallets />} />
                         <Route path="settings" element={<Settings />} />
+                        <Route path="psl-tickets" element={<PSLTicketPortal />} />
                     </Route>
                     
                     {/* Admin Dashboard routes with MainLayout */}

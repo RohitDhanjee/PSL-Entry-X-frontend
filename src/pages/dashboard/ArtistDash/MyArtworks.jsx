@@ -505,7 +505,7 @@ const ArtworkCardItem = React.memo(({
         {/* Action buttons stacked vertically */}
         <div className="flex flex-col gap-3 mb-4">
           <Link
-            to={`/artwork/${artwork.token_id || artwork.id}`}
+            to={`/artwork/${artwork._id || artwork.id || artwork.token_id}`}
             className="inline-flex items-center justify-center px-4 py-2 border border-gray-300 shadow-sm text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 w-full transition-colors"
           >
             View Details <ArrowRight className="w-4 h-4 ml-2" />
@@ -612,12 +612,11 @@ const ArtworkCardItem = React.memo(({
     prevProps.registrationStep === nextProps.registrationStep
   );
 });
-
 ArtworkCardItem.displayName = 'ArtworkCardItem';
 
 const MyArtworks = () => {
   const { isAuthenticated, user } = useAuth();
-  const { account, isCorrectNetwork, sendTransaction, connectWallet, switchToSepolia } = useWeb3();
+  const { account, isCorrectNetwork, sendTransaction, connectWallet, switchNetwork, selectedNetwork, currentNetworkConfig } = useWeb3();
   const [artworks, setArtworks] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -720,8 +719,8 @@ const MyArtworks = () => {
       const usdAmount = CurrencyConverter.ethToUsd(artwork.price);
       return CurrencyConverter.formatUsd(usdAmount);
     }
-    return CurrencyConverter.formatEth(artwork.price);
-  }, []);
+    return CurrencyConverter.formatCrypto(artwork.price, artwork.network || selectedNetwork);
+  }, [selectedNetwork]);
 
   // Optimized fetch artworks function with caching
   const fetchArtworks = useCallback(async (forceRefresh = false) => {
@@ -794,6 +793,22 @@ const MyArtworks = () => {
         const uniqueArtworks = [];
 
         for (const artwork of artworksData) {
+          const isPSLTicketRecord =
+            artwork?.is_psl_ticket === true ||
+            artwork?.subject_category === "PSL_SMART_TICKET" ||
+            artwork?.category === "PSL_TICKET" ||
+            artwork?.category === "PSL_TICKET_CATEGORY" ||
+            artwork?.attributes?.is_psl_ticket === true ||
+            artwork?.attributes?.psl_ticket ||
+            (Array.isArray(artwork?.tags) && artwork.tags.some(tag => {
+              const normalized = String(tag).toLowerCase();
+              return normalized === "psl" || normalized === "ticket";
+            }));
+
+          if (isPSLTicketRecord) {
+            continue;
+          }
+
           // Validate token_id exists
           if (!artwork || artwork.token_id === null || artwork.token_id === undefined) {
             continue;
@@ -997,8 +1012,8 @@ const MyArtworks = () => {
     }
 
     if (!isCorrectNetwork) {
-      toast.error("Please switch to Sepolia testnet");
-      const switched = await switchToSepolia();
+      toast.error(`Please switch to ${currentNetworkConfig.label}`);
+      const switched = await switchNetwork(selectedNetwork);
       if (!switched) return;
     }
 
@@ -1028,7 +1043,8 @@ const MyArtworks = () => {
       try {
         const confirmation = await artworksAPI.confirmOnChainRegistration(
           artworkId,
-          txResponse.hash
+          txResponse.hash,
+          selectedNetwork
         );
 
         if (!confirmation || !confirmation.success) {
@@ -1060,7 +1076,7 @@ const MyArtworks = () => {
       setRegisteringArtworkId(null);
       setRegistrationStep(null);
     }
-  }, [account, sendTransaction, connectWallet, switchToSepolia, isCorrectNetwork, userIdentifier, fetchArtworks]);
+  }, [account, sendTransaction, connectWallet, switchNetwork, selectedNetwork, isCorrectNetwork, userIdentifier, fetchArtworks]);
 
   // Debug logging (only in development, moved out of render)
   useEffect(() => {
@@ -1182,11 +1198,11 @@ const MyArtworks = () => {
             <form onSubmit={handleListForSale}>
               <div className="mb-4">
                 <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Set Price (ETH)
+                  Set Price ({CurrencyConverter.getSymbol(selectedArtwork?.network)})
                 </label>
                 <div className="relative">
                   <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                    <span className="text-gray-500 text-sm">Ξ</span>
+                    <span className="text-gray-500 text-sm">{CurrencyConverter.getSymbol(selectedArtwork?.network)}</span>
                   </div>
                   <input
                     type="number"
@@ -1202,7 +1218,7 @@ const MyArtworks = () => {
                 </div>
                 {selectedArtwork?.price && (
                   <p className="text-xs text-gray-500 mt-1">
-                    Previous price: {parseFloat(selectedArtwork.price).toFixed(4)} ETH
+                    Previous price: {CurrencyConverter.formatCrypto(selectedArtwork.price, selectedArtwork.network || selectedNetwork)}
                   </p>
                 )}
               </div>

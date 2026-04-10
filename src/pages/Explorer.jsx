@@ -55,7 +55,7 @@ const ArtworkSkeleton = () => (
 
 // ArtworkCard component definition - moved before Explorer component
 // ✅ OPTIMIZED: Memoized to prevent unnecessary re-renders
-const ArtworkCard = memo(({ artwork, currentAccount, isRecommended, currentUserId }) => {
+const ArtworkCard = memo(({ artwork, currentAccount, isRecommended, currentUserId, selectedNetwork }) => {
   // ✅ Image error state for fallback
   const [imageError, setImageError] = useState(false);
   
@@ -95,7 +95,7 @@ const ArtworkCard = memo(({ artwork, currentAccount, isRecommended, currentUserI
       <div className="text-center">
         <p className="text-xs text-gray-500">Price</p>
         <p className="text-sm font-semibold text-gray-900">
-          {CurrencyConverter.formatEth(ethPrice)}
+          {CurrencyConverter.formatCrypto(ethPrice, artwork.network)}
         </p>
         <p className="text-xs text-gray-400">
           ≈ {CurrencyConverter.formatUsd(usdPrice)}
@@ -206,6 +206,26 @@ const ArtworkCard = memo(({ artwork, currentAccount, isRecommended, currentUserI
           {artwork.description || "No description available"}
         </p>
         
+        {/* PSL Ticket Details */}
+        {artwork.is_psl_ticket && artwork.psl_metadata && (
+          <div className="mb-4 p-3 bg-purple-50 rounded-lg border border-purple-100">
+            <div className="flex items-center gap-2 mb-2 text-purple-700 font-semibold text-sm">
+              <Sparkles className="w-4 h-4" />
+              <span>PSL Smart-Ticket</span>
+            </div>
+            <div className="grid grid-cols-2 gap-y-2 text-xs">
+              <div className="text-gray-500">Venue:</div>
+              <div className="font-medium text-gray-900">{artwork.psl_metadata.venue}</div>
+              <div className="text-gray-500">Match:</div>
+              <div className="font-medium text-gray-900">{artwork.psl_metadata.match_date}</div>
+              <div className="text-gray-500">Stand:</div>
+              <div className="font-medium text-gray-900">{artwork.psl_metadata.stand}</div>
+              <div className="text-gray-500">Seat:</div>
+              <div className="font-medium text-gray-900">{artwork.psl_metadata.seat_number || artwork.psl_metadata.seat}</div>
+            </div>
+          </div>
+        )}
+        
         {/* Creator, Price, and Royalty in one line */}
         <div className="flex justify-between items-center mb-4">
           <div className="text-center flex-1">
@@ -237,7 +257,7 @@ const ArtworkCard = memo(({ artwork, currentAccount, isRecommended, currentUserI
         {/* Action Buttons */}
         <div className="flex gap-2">
           <Link
-            to={`/artwork/${artwork.token_id}`}
+            to={`/artwork/${artwork._id || artwork.id || artwork.token_id}`}
             className="flex-1 inline-flex items-center justify-center text-sm font-medium text-purple-600 hover:text-purple-800 border border-purple-200 rounded-lg px-3 py-2 hover:bg-purple-50 transition-colors"
           >
             View details <ArrowRight className="w-4 h-4 ml-1" />
@@ -250,7 +270,7 @@ const ArtworkCard = memo(({ artwork, currentAccount, isRecommended, currentUserI
           ) : (
             <>
               <Link
-                to={`/sale/${artwork.token_id}`}
+                to={`/sale/${artwork._id || artwork.id || artwork.token_id}`}
                 className="inline-flex items-center justify-center px-3 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors"
                 title="Purchase this artwork"
               >
@@ -259,7 +279,7 @@ const ArtworkCard = memo(({ artwork, currentAccount, isRecommended, currentUserI
               </Link>
 
               <Link
-                to={`/license/${artwork.token_id}`}
+                to={`/license/${artwork._id || artwork.id || artwork.token_id}`}
                 className="inline-flex items-center justify-center px-3 py-2 text-sm font-medium text-white bg-purple-600 hover:bg-purple-700 rounded-lg transition-colors"
                 title="Purchase a license for this artwork"
               >
@@ -294,7 +314,7 @@ const Explorer = () => {
   const CACHE_DURATION = 5 * 60 * 1000; // 5 minutes cache
   const CACHE_KEY_PREFIX = 'explorer_cache_';
   
-  const { account, isCorrectNetwork } = useWeb3();
+  const { account, isCorrectNetwork, selectedNetwork } = useWeb3();
   const { isAuthenticated, user } = useAuth();
   
   // ✅ Add image protection hook
@@ -320,8 +340,12 @@ const Explorer = () => {
   const [recommendationAttempts, setRecommendationAttempts] = useState(0);
   
   // ✅ Registration method filter state (on-chain/off-chain)
-  const [activeRegistrationFilter, setActiveRegistrationFilter] = useState("all"); // "all", "on-chain", "off-chain"
-  const [artworkCounts, setArtworkCounts] = useState({ total: 0, crypto: 0, paypal: 0 });
+  const [activeRegistrationFilter, setActiveRegistrationFilter] = useState("all"); // "all", "on-chain", "off-chain", "psl"
+  const [artworkCounts, setArtworkCounts] = useState({ total: 0, crypto: 0, paypal: 0, psl: 0 });
+  
+  // 🎫 PSL Smart-Ticket filter (Hackathon Demo)
+  const [showPSLOnly, setShowPSLOnly] = useState(false);
+  const [pslTicketCount, setPslTicketCount] = useState(0);
   
   // ✅ OPTIMIZED: Pagination state for progressive loading
   const [currentPage, setCurrentPage] = useState(1);
@@ -487,6 +511,11 @@ const Explorer = () => {
       console.log("✅ Artwork counts received:", counts);
       setArtworkCounts(counts);
       
+      // ✅ Set PSL count for UI
+      if (counts.psl !== undefined) {
+        setPslTicketCount(counts.psl);
+      }
+      
       // ✅ Update total pages when counts are fetched
       if (counts.total > 0) {
         const calculatedPages = Math.ceil(counts.total / itemsPerPage);
@@ -517,6 +546,7 @@ const Explorer = () => {
         const params = { page, size: pageSize };
         if (activeRegistrationFilter === "on-chain") params.is_on_chain = true;
         else if (activeRegistrationFilter === "off-chain") params.is_on_chain = false;
+        else if (activeRegistrationFilter === "psl") params.is_psl_ticket = true;
         fetchPromises.push(artworksAPI.getAll(params));
       }
       
@@ -564,6 +594,8 @@ const Explorer = () => {
         params.is_on_chain = true;
       } else if (activeRegistrationFilter === "off-chain") {
         params.is_on_chain = false;
+      } else if (activeRegistrationFilter === "psl") {
+        params.is_psl_ticket = true;
       }
       
       // Create request promise
@@ -1617,9 +1649,9 @@ useEffect(() => {
                 }).catch(() => {});
               }
             }
-            
-          inFlightRequests.current.delete(filterKey);
-          return;
+
+            // Show cached data immediately for fast UX, then revalidate from API.
+            console.log('🔄 Revalidating cached explorer data from API...');
         }
         }
         
@@ -1917,16 +1949,29 @@ const isRecommended = useCallback((artworkId) => {
               </div>
             )}
           </div>
-          <div className="flex gap-2 flex-wrap">
-            <select
-              className="text-sm border border-gray-400 rounded-md px-3 py-2 bg-white"
-              value={activeRegistrationFilter}
-              onChange={(e) => setActiveRegistrationFilter(e.target.value)}
-            >
-              <option value="all">All Types {artworkCounts.total > 0 ? `(${artworkCounts.total})` : ''}</option>
-              <option value="on-chain">On-chain {(artworkCounts.on_chain || artworkCounts.crypto) > 0 ? `(${artworkCounts.on_chain || artworkCounts.crypto})` : ''}</option>
-              <option value="off-chain">Off-chain {(artworkCounts.off_chain || artworkCounts.paypal) > 0 ? `(${artworkCounts.off_chain || artworkCounts.paypal})` : ''}</option>
-            </select>
+          <div className="flex gap-2 flex-wrap items-center">
+            {/* Tab Navigation for Filters */}
+            <div className="flex p-1 bg-gray-100 rounded-lg mr-4 overflow-x-auto">
+              {[
+                { id: "all", label: "All Artworks", count: artworkCounts.total },
+                { id: "on-chain", label: "On-chain", count: (artworkCounts.on_chain || artworkCounts.crypto) },
+                { id: "off-chain", label: "Off-chain", count: (artworkCounts.off_chain || artworkCounts.paypal) },
+                { id: "psl", label: "PSL Tickets", count: (pslTicketCount || artworkCounts.psl) }
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveRegistrationFilter(tab.id)}
+                  className={`px-4 py-2 text-sm font-medium rounded-md transition-all whitespace-nowrap ${
+                    activeRegistrationFilter === tab.id
+                      ? "bg-white text-purple-600 shadow-sm"
+                      : "text-gray-500 hover:text-gray-700 hover:bg-gray-200"
+                  }`}
+                >
+                  {tab.label}
+                  {tab.count > 0 && <span className="ml-2 px-1.5 py-0.5 text-xs bg-gray-200 rounded-full text-gray-600">{tab.count}</span>}
+                </button>
+              ))}
+            </div>
 
             <select
               className="text-sm border border-gray-400 rounded-md px-3 py-2 bg-white"
@@ -1999,6 +2044,7 @@ const isRecommended = useCallback((artworkId) => {
                       currentAccount={account}
                       isRecommended={isRecommended(artworkId)}
                       currentUserId={effectiveUserId}
+                      selectedNetwork={selectedNetwork}
                     />
                   </div>
                 );

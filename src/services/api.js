@@ -613,12 +613,12 @@ export const usageAPI = {
 
 // Enhanced artworksAPI with better error handling
 export const artworksAPI = {
-  update: async (tokenId, data) => {
+  update: async (artworkId, data) => {
     try {
-      const response = await api.put(`/artwork/${tokenId}`, data);
+      const response = await api.put(`/artwork/${artworkId}`, data);
       return response.data;
     } catch (error) {
-      handleApiError(error, `Update artwork ${tokenId}`);
+      handleApiError(error, `Update artwork ${artworkId}`);
       throw error;
     }
   },
@@ -901,16 +901,16 @@ export const artworksAPI = {
     }
   },
 
-  getBlockchainInfo: (tokenId) =>
+  getBlockchainInfo: (artworkId) =>
     api
-      .get(`/artwork/${tokenId}/blockchain`)
+      .get(`/artwork/${artworkId}/blockchain`)
       .then((res) => res.data)
       .catch((error) =>
-        handleApiError(error, `Fetch blockchain info ${tokenId}`)
+        handleApiError(error, `Fetch blockchain info ${artworkId}`)
       ),
 
-  getByTokenId: (tokenId) => {
-    return api.get(`/artwork/${tokenId}`);
+  getByTokenId: (artworkId) => {
+    return api.get(`/artwork/${artworkId}`);
   },
 
   // ✅ UPDATED: Prepare sale transaction with better error handling
@@ -1021,10 +1021,11 @@ export const artworksAPI = {
   },
 
   // ✅ NEW: Confirm blockchain registration
-  confirmOnChainRegistration: async (artworkId, txHash) => {
+  confirmOnChainRegistration: async (artworkId, txHash, network = null) => {
     try {
       const response = await api.post(`/artwork/${artworkId}/confirm-on-chain-registration`, {
-        tx_hash: txHash
+        tx_hash: txHash,
+        network: network
       });
       return response.data;
     } catch (error) {
@@ -1247,7 +1248,12 @@ export const licensesAPI = {
   purchase: async (data) => {
     try {
       const formData = new FormData();
-      formData.append("token_id", data.token_id.toString());
+      if (data.artwork_id) {
+          formData.append("artwork_id", data.artwork_id);
+      }
+      if (data.token_id) {
+          formData.append("token_id", data.token_id.toString());
+      }
       formData.append("license_type", data.license_type);
 
       const response = await api.post("/license/purchase", formData, {
@@ -1264,10 +1270,14 @@ export const licensesAPI = {
 
 
   // Calculate license price
-  calculatePrice: async (artworkPrice, licenseType) => {
+  calculatePrice: async (artworkPrice, licenseType, artworkId = null) => {
     try {
       const response = await api.get("/license/prices/calculate", {
-        params: { artwork_price: artworkPrice, license_type: licenseType },
+        params: { 
+          artwork_price: artworkPrice, 
+          license_type: licenseType,
+          artwork_id: artworkId 
+        },
       });
       return response.data;
     } catch (error) {
@@ -1321,7 +1331,12 @@ export const licensesAPI = {
   purchaseSimple: async (data) => {
     try {
       const formData = new FormData();
-      formData.append("token_id", data.token_id.toString());
+      if (data.artwork_id) {
+          formData.append("artwork_id", data.artwork_id);
+      }
+      if (data.token_id) {
+          formData.append("token_id", data.token_id.toString());
+      }
       formData.append("license_type", data.license_type);
 
       console.log("🔄 Preparing REAL blockchain license purchase:", data);
@@ -1344,7 +1359,12 @@ export const licensesAPI = {
   purchasePaypal: async (data) => {
     try {
       const formData = new FormData();
-      formData.append("token_id", data.token_id.toString());
+      if (data.artwork_id) {
+          formData.append("artwork_id", data.artwork_id);
+      }
+      if (data.token_id) {
+          formData.append("token_id", data.token_id.toString());
+      }
       formData.append("license_type", data.license_type);
 
       console.log("🔄 Preparing PayPal license purchase:", data);
@@ -1402,11 +1422,13 @@ export const licensesAPI = {
   },
 
   // Get license prices
-  getPrices: async (artworkPrice = null, tokenId = null) => {
+  getPrices: async (artworkPrice = null, artworkId = null) => {
     try {
       const params = {};
       if (artworkPrice) params.artwork_price = artworkPrice;
-      if (tokenId) params.token_id = tokenId;
+      if (artworkId) {
+        params.artwork_id = artworkId;
+      }
       
       const response = await api.get("/license/prices", { params });
       return response.data;
@@ -1555,12 +1577,12 @@ export const licensesAPI = {
     }
   },
 
-  getByArtwork: async (tokenId, params = {}) => {
+  getByArtwork: async (artworkId, params = {}) => {
     try {
-      const response = await api.get(`/license/artwork/${tokenId}`, { params });
+      const response = await api.get(`/license/artwork/${artworkId}`, { params });
       return response.data;
     } catch (error) {
-      throw handleApiError(error, `Fetch artwork licenses ${tokenId}`);
+      throw handleApiError(error, `Fetch artwork licenses ${artworkId}`);
     }
   },
 
@@ -1894,6 +1916,53 @@ export const web3API = {
       .catch((error) =>
         handleApiError(error, `Token ID from transaction ${txHash}`)
       ),
+};
+
+// ============================================
+// PSL Smart-Ticketing API (Hackathon Demo)
+// ============================================
+export const pslAPI = {
+  /**
+   * Get all PSL tickets owned by the current user
+   */
+  getMyTickets: () => 
+    api.get("/psl/tickets")
+      .catch((error) => handleApiError(error, "Fetch PSL tickets")),
+
+  /**
+   * Get details of a specific ticket
+   */
+  getTicketDetails: (ticketId) =>
+    api.get(`/psl/tickets/${ticketId}`)
+      .catch((error) => handleApiError(error, "Fetch ticket details")),
+
+  /**
+   * Reveal dynamic QR code for stadium entry
+   * QR code is valid for 60 seconds only
+   */
+  revealTicket: (data) =>
+    api.post("/psl/tickets/reveal", {
+      license_id: data.license_id,
+      ticket_id: data.ticket_id,
+      wallet_signature: data.wallet_signature || null
+    }).catch((error) => handleApiError(error, "Reveal ticket QR")),
+
+  /**
+   * Validate QR code at stadium gate (scanner endpoint)
+   */
+  validateTicket: (data) =>
+    api.post("/psl/tickets/validate", {
+      ticket_id: data.ticket_id,
+      qr_hash: data.qr_hash,
+      license_id: data.license_id
+    }).catch((error) => handleApiError(error, "Validate ticket")),
+
+  /**
+   * Check if ticket reveal is currently allowed (time-gate)
+   */
+  checkRevealStatus: (ticketId) =>
+    api.get(`/psl/reveal-status/${ticketId}`)
+      .catch((error) => handleApiError(error, "Check reveal status")),
 };
 
 // Health check utility

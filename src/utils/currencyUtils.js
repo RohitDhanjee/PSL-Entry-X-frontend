@@ -2,6 +2,30 @@
 export class CurrencyConverter {
   static ethToUsdRate = 2700; // Example rate - you should get this from an API
 
+  /**
+   * Get the native currency symbol for a network
+   * @param {string} network - Network key (e.g., 'wirefluid', 'sepolia')
+   * @returns {string} - Currency symbol (e.g., 'WIRE', 'ETH')
+   */
+  static getSymbol(network) {
+    if (!network) return "ETH";
+    
+    // Normalize network string
+    const net = String(network).toLowerCase().trim();
+    
+    // WireFluid network aliases
+    if (net === "wirefluid" || net === "wire" || net === "wire-fluid") {
+      return "WIRE";
+    }
+    
+    // Ethereum network aliases
+    if (net === "sepolia" || net === "ethereum" || net === "eth" || net === "mainnet") {
+      return "ETH";
+    }
+    
+    return "ETH"; // Default fallback for unknown networks
+  }
+
   static ethToUsd(ethAmount) {
     return parseFloat(ethAmount) * this.ethToUsdRate;
   }
@@ -10,34 +34,46 @@ export class CurrencyConverter {
     return parseFloat(usdAmount) / this.ethToUsdRate;
   }
 
-  static formatEth(ethAmount) {
-    const amount = parseFloat(ethAmount);
+  /**
+   * Format crypto amount with correct symbol
+   * @param {number|string} amount - The numeric amount
+   * @param {string} network - Optional network key for symbol resolution
+   * @returns {string} - Formatted string (e.g., "0.5 WIRE")
+   */
+  static formatCrypto(amount, network = "sepolia") {
+    const numAmount = parseFloat(amount);
+    const symbol = this.getSymbol(network);
 
-    if (isNaN(amount) || amount === 0) {
-      return "0 ETH";
+    if (isNaN(numAmount) || numAmount === 0) {
+      return `0 ${symbol}`;
     }
 
     // ✅ Use enough precision for small amounts, then remove trailing zeros
     let formatted;
-    if (amount < 0.001) {
-      formatted = amount.toFixed(6);
-    } else if (amount < 0.01) {
-      formatted = amount.toFixed(5);
+    if (numAmount < 0.001) {
+      formatted = numAmount.toFixed(6);
+    } else if (numAmount < 0.01) {
+      formatted = numAmount.toFixed(5);
     } else {
-      formatted = amount.toFixed(4);
+      formatted = numAmount.toFixed(4);
     }
 
-    // Remove trailing zeros (e.g., "0.000900" -> "0.0009", "0.000180" -> "0.00018")
-    return `${parseFloat(formatted)} ETH`;
+    // Remove trailing zeros (e.g., "0.000900" -> "0.0009")
+    return `${parseFloat(formatted)} ${symbol}`;
+  }
+
+  // Alias for backward compatibility
+  static formatEth(ethAmount, network = "sepolia") {
+    return this.formatCrypto(ethAmount, network);
   }
 
   static formatUsd(usdAmount) {
     return `$${parseFloat(usdAmount).toFixed(2)}`;
   }
 
-  static formatDual(ethAmount) {
-    const usdAmount = this.ethToUsd(ethAmount);
-    return `${this.formatEth(ethAmount)} (${this.formatUsd(usdAmount)})`;
+  static formatDual(amount, network = "sepolia") {
+    const usdAmount = this.ethToUsd(amount);
+    return `${this.formatCrypto(amount, network)} (${this.formatUsd(usdAmount)})`;
   }
 }
 

@@ -13,6 +13,52 @@ export const useWeb3 = () => {
   return context;
 };
 
+// ==============================
+// Network Configurations
+// ==============================
+const NETWORK_CONFIGS = {
+  sepolia: {
+    chainId: "0xaa36a7",
+    chainIdDecimal: 11155111,
+    chainName: "Sepolia Testnet",
+    nativeCurrency: {
+      name: "Sepolia Ether",
+      symbol: "ETH",
+      decimals: 18,
+    },
+    rpcUrls: ["https://ethereum-sepolia.publicnode.com", "https://rpc.sepolia.org"],
+    blockExplorerUrls: ["https://sepolia.etherscan.io"],
+    faucetUrl: "https://sepoliafaucet.com",
+    label: "Ethereum Sepolia",
+    shortLabel: "Sepolia",
+    icon: "⟠",
+    contractAddress: "0xa878B3d4811a1336d085508F2ef2a248141E3A40",
+  },
+  wirefluid: {
+    chainId: "0x16975", // 92533 in hex
+    chainIdDecimal: 92533,
+    chainName: "WireFluid Testnet",
+    nativeCurrency: {
+      name: "WIRE",
+      symbol: "WIRE",
+      decimals: 18,
+    },
+    rpcUrls: [
+      "https://evm.wirefluid.com",
+      "https://evm2.wirefluid.com",
+      "https://evm3.wirefluid.com",
+    ],
+    blockExplorerUrls: ["https://wirefluidscan.com"],
+    faucetUrl: "https://faucet.wirefluid.com",
+    label: "WireFluid Testnet",
+    shortLabel: "WireFluid",
+    icon: "⚡",
+    contractAddress: "0x14bFef74617fe9f3f6a2D53be75448f37e03dE10",
+  },
+};
+
+export { NETWORK_CONFIGS };
+
 export const Web3Provider = ({ children }) => {
   const [web3, setWeb3] = useState(null);
   const [ethersProvider, setEthersProvider] = useState(null);
@@ -22,9 +68,19 @@ export const Web3Provider = ({ children }) => {
   const [connected, setConnected] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [pendingTransactions, setPendingTransactions] = useState(new Set());
+  const [selectedNetwork, setSelectedNetwork] = useState(() => {
+    return localStorage.getItem("selectedNetwork") || "wirefluid";
+  });
 
-  const EXPECTED_CHAIN_ID = "0xaa36a7"; // Sepolia
-  const EXPECTED_CHAIN_ID_DECIMAL = 11155111;
+  // Get current network config based on selection
+  const currentNetworkConfig = NETWORK_CONFIGS[selectedNetwork];
+  const EXPECTED_CHAIN_ID = currentNetworkConfig.chainId;
+  const EXPECTED_CHAIN_ID_DECIMAL = currentNetworkConfig.chainIdDecimal;
+
+  // Persist network selection
+  useEffect(() => {
+    localStorage.setItem("selectedNetwork", selectedNetwork);
+  }, [selectedNetwork]);
 
   // Initialize providers with better error handling
   const initializeProviders = () => {
@@ -60,7 +116,6 @@ export const Web3Provider = ({ children }) => {
     toWei: (value, unit = "ether") => {
       if (!web3 || !web3.utils) {
         console.warn("Using fallback toWei calculation");
-        // Fallback calculation
         const units = {
           ether: 1e18,
           gwei: 1e9,
@@ -79,7 +134,6 @@ export const Web3Provider = ({ children }) => {
     fromWei: (value, unit = "ether") => {
       if (!web3 || !web3.utils) {
         console.warn("Using fallback fromWei calculation");
-        // Fallback calculation
         const units = {
           ether: 1e18,
           gwei: 1e9,
@@ -97,7 +151,6 @@ export const Web3Provider = ({ children }) => {
 
     isAddress: (address) => {
       if (!web3 || !web3.utils) {
-        // Simple fallback check
         return /^0x[a-fA-F0-9]{40}$/.test(address);
       }
       return web3.utils.isAddress(address);
@@ -105,7 +158,6 @@ export const Web3Provider = ({ children }) => {
 
     toHex: (value) => {
       if (!web3 || !web3.utils) {
-        // Fallback for number to hex
         if (typeof value === "number") {
           return "0x" + value.toString(16);
         }
@@ -115,7 +167,74 @@ export const Web3Provider = ({ children }) => {
     },
   };
 
-  // In Web3Context.jsx - Update connectWallet function
+  // ==============================
+  // Network Switching
+  // ==============================
+  const switchNetwork = async (networkKey) => {
+    const config = NETWORK_CONFIGS[networkKey];
+    if (!config) {
+      toast.error("Invalid network selected");
+      return false;
+    }
+
+    if (typeof window.ethereum === "undefined") {
+      // No wallet connected, just update the selection
+      setSelectedNetwork(networkKey);
+      toast.success(`Switched to ${config.label}`);
+      return true;
+    }
+
+    try {
+      // Try to switch to the network
+      await window.ethereum.request({
+        method: "wallet_switchEthereumChain",
+        params: [{ chainId: config.chainId }],
+      });
+      setSelectedNetwork(networkKey);
+      toast.success(`Switched to ${config.label}`);
+      return true;
+    } catch (switchError) {
+      // If the network doesn't exist in MetaMask, add it
+      if (switchError.code === 4902) {
+        try {
+          await window.ethereum.request({
+            method: "wallet_addEthereumChain",
+            params: [
+              {
+                chainId: config.chainId,
+                chainName: config.chainName,
+                nativeCurrency: config.nativeCurrency,
+                rpcUrls: config.rpcUrls,
+                blockExplorerUrls: config.blockExplorerUrls,
+              },
+            ],
+          });
+          setSelectedNetwork(networkKey);
+          toast.success(`${config.label} added and activated!`);
+          return true;
+        } catch (addError) {
+          console.error(`Error adding ${config.label}:`, addError);
+          toast.error(`Failed to add ${config.label}`);
+          return false;
+        }
+      }
+      // User rejected the switch
+      if (switchError.code === 4001) {
+        toast.error("Network switch rejected");
+        return false;
+      }
+      console.error(`Error switching to ${config.label}:`, switchError);
+      toast.error(`Failed to switch to ${config.label}`);
+      return false;
+    }
+  };
+
+  // Legacy function for backward compatibility
+  const switchToSepolia = async () => {
+    return switchNetwork("sepolia");
+  };
+
+  // Connect wallet
   const connectWallet = async () => {
     if (typeof window.ethereum === "undefined") {
       toast.error("MetaMask not installed");
@@ -160,8 +279,18 @@ export const Web3Provider = ({ children }) => {
         await updateBalance(accounts[0]);
       }, 1000);
 
-      if (currentChainId !== EXPECTED_CHAIN_ID) {
-        toast.error("Please switch to Sepolia testnet");
+      // Auto-detect which network user is on
+      const detectedNetwork = Object.entries(NETWORK_CONFIGS).find(
+        ([, config]) => config.chainId === currentChainId
+      );
+
+      if (detectedNetwork) {
+        setSelectedNetwork(detectedNetwork[0]);
+        toast.success(`Wallet connected on ${detectedNetwork[1].label}!`);
+      } else if (currentChainId !== EXPECTED_CHAIN_ID) {
+        toast.error(
+          `Wrong network detected. Please switch to ${currentNetworkConfig.label}`
+        );
       } else {
         toast.success("Wallet connected successfully!");
       }
@@ -190,7 +319,7 @@ export const Web3Provider = ({ children }) => {
     }
   };
 
-  // In Web3Context.jsx - Replace updateBalance function
+  // Update balance
   const updateBalance = async (accountAddress) => {
     console.log("🔄 updateBalance called with:", accountAddress);
 
@@ -203,7 +332,6 @@ export const Web3Provider = ({ children }) => {
     try {
       console.log("💰 Fetching balance for:", accountAddress);
 
-      // Method 1: Try using web3 if available and working
       if (web3 && web3.eth && typeof web3.eth.getBalance === "function") {
         try {
           console.log("💰 Using web3.eth.getBalance...");
@@ -213,7 +341,9 @@ export const Web3Provider = ({ children }) => {
           if (web3.utils && typeof web3.utils.fromWei === "function") {
             const balanceEth = web3.utils.fromWei(balanceWei, "ether");
             const formattedBalance = parseFloat(balanceEth).toFixed(4);
-            console.log("💰 Balance via web3:", formattedBalance, "ETH");
+            console.log(
+              `💰 Balance via web3: ${formattedBalance} ${currentNetworkConfig.nativeCurrency.symbol}`
+            );
             setBalance(formattedBalance);
             return;
           }
@@ -225,7 +355,7 @@ export const Web3Provider = ({ children }) => {
         }
       }
 
-      // Method 2: Fallback to direct ethereum provider (this works as per your test)
+      // Fallback to direct ethereum provider
       console.log("💰 Using direct ethereum provider fallback...");
       const balanceHex = await window.ethereum.request({
         method: "eth_getBalance",
@@ -236,7 +366,9 @@ export const Web3Provider = ({ children }) => {
       const balanceWei = parseInt(balanceHex, 16);
       const balanceEth = balanceWei / 1e18;
       const formattedBalance = balanceEth.toFixed(4);
-      console.log("💰 Balance via direct provider:", formattedBalance, "ETH");
+      console.log(
+        `💰 Balance via direct provider: ${formattedBalance} ${currentNetworkConfig.nativeCurrency.symbol}`
+      );
       setBalance(formattedBalance);
     } catch (error) {
       console.error("❌ All balance fetching methods failed:", error);
@@ -244,7 +376,7 @@ export const Web3Provider = ({ children }) => {
     }
   };
 
-  // In Web3Context.jsx - Add this function
+  // Refresh balance
   const refreshBalance = async () => {
     console.log("🔄 Manual balance refresh triggered");
     if (account) {
@@ -254,72 +386,31 @@ export const Web3Provider = ({ children }) => {
     }
   };
 
-  const switchToSepolia = async () => {
-    try {
-      await window.ethereum.request({
-        method: "wallet_switchEthereumChain",
-        params: [{ chainId: EXPECTED_CHAIN_ID }],
-      });
-      return true;
-    } catch (switchError) {
-      if (switchError.code === 4902) {
-        try {
-          await window.ethereum.request({
-            method: "wallet_addEthereumChain",
-            params: [
-              {
-                chainId: EXPECTED_CHAIN_ID,
-                chainName: "Sepolia Testnet",
-                nativeCurrency: {
-                  name: "Sepolia Ether",
-                  symbol: "ETH",
-                  decimals: 18,
-                },
-                rpcUrls: ["https://rpc.sepolia.org"],
-                blockExplorerUrls: ["https://sepolia.etherscan.io"],
-              },
-            ],
-          });
-          return true;
-        } catch (addError) {
-          console.error("Error adding Sepolia network:", addError);
-          toast.error("Failed to add Sepolia network");
-          return false;
-        }
-      }
-      console.error("Error switching to Sepolia:", switchError);
-      toast.error("Failed to switch to Sepolia network");
-      return false;
-    }
-  };
-
   // Enhanced gas estimation for different transaction types
   const estimateGasForTransaction = async (transactionData) => {
     try {
-      // Determine transaction type based on data length and content
       let transactionType = "ETH_TRANSFER";
 
       if (transactionData.data && transactionData.data !== "0x") {
         if (transactionData.data.length > 500) {
-          transactionType = "ARTWORK_REGISTRATION"; // Most complex
+          transactionType = "ARTWORK_REGISTRATION";
         } else if (transactionData.data.length > 200) {
-          transactionType = "LICENSE_TRANSACTION"; // Medium complexity
+          transactionType = "LICENSE_TRANSACTION";
         } else {
-          transactionType = "CONTRACT_INTERACTION"; // Simple contract call
+          transactionType = "CONTRACT_INTERACTION";
         }
       }
 
       const defaultGasLimits = {
-        ETH_TRANSFER: 21000, // Simple ETH transfer
-        LICENSE_TRANSACTION: 150000, // License transactions
-        CONTRACT_INTERACTION: 100000, // Other contract interactions
-        ARTWORK_REGISTRATION: 300000, // Artwork registration (most complex)
+        ETH_TRANSFER: 21000,
+        LICENSE_TRANSACTION: 150000,
+        CONTRACT_INTERACTION: 100000,
+        ARTWORK_REGISTRATION: 300000,
       };
 
       let gasEstimate;
 
       try {
-        // Try to estimate gas first
         const estimateParams = {
           from: transactionData.from,
           to: transactionData.to,
@@ -327,7 +418,6 @@ export const Web3Provider = ({ children }) => {
           data: transactionData.data || "0x",
         };
 
-        // Convert value to hex if it's a string number
         if (
           typeof estimateParams.value === "string" &&
           !estimateParams.value.startsWith("0x")
@@ -343,12 +433,11 @@ export const Web3Provider = ({ children }) => {
         gasEstimate = defaultGasLimits[transactionType] || 300000;
       }
 
-      // Add buffer based on transaction type
       const bufferMultipliers = {
-        ETH_TRANSFER: 1.1, // 10% buffer
-        LICENSE_TRANSACTION: 1.3, // 30% buffer
-        CONTRACT_INTERACTION: 1.2, // 20% buffer
-        ARTWORK_REGISTRATION: 1.5, // 50% buffer
+        ETH_TRANSFER: 1.1,
+        LICENSE_TRANSACTION: 1.3,
+        CONTRACT_INTERACTION: 1.2,
+        ARTWORK_REGISTRATION: 1.5,
       };
 
       const gasEstimateNum =
@@ -366,19 +455,16 @@ export const Web3Provider = ({ children }) => {
       return gasWithBuffer;
     } catch (error) {
       console.error("Gas estimation failed:", error);
-      return 300000; // Safe default
+      return 300000;
     }
   };
 
   // Get optimized gas prices for testnet
   const getOptimizedGasPrices = async () => {
     try {
-      // For testnets, use simple and reliable gas pricing
       try {
-        // Try to get current gas price from the network
         const gasPrice = await web3.eth.getGasPrice();
 
-        // Convert to number if it's BigInt
         let gasPriceValue;
         if (typeof gasPrice === "bigint") {
           gasPriceValue = Number(gasPrice);
@@ -388,7 +474,6 @@ export const Web3Provider = ({ children }) => {
           gasPriceValue = gasPrice;
         }
 
-        // Add 20% buffer for testnet reliability
         const bufferedGasPrice = Math.floor(gasPriceValue * 1.2);
 
         return {
@@ -396,7 +481,6 @@ export const Web3Provider = ({ children }) => {
         };
       } catch (error) {
         console.warn("Error getting gas price, using fallback:", error);
-        // Fallback for testnets - use fixed gas price (30 Gwei)
         const fallbackGasPrice = web3Utils.toWei("30", "gwei");
         return {
           gasPrice: fallbackGasPrice.toString(),
@@ -404,7 +488,6 @@ export const Web3Provider = ({ children }) => {
       }
     } catch (error) {
       console.error("Error in getOptimizedGasPrices:", error);
-      // Final fallback
       const fallbackGasPrice = web3Utils.toWei("30", "gwei");
       return {
         gasPrice: fallbackGasPrice.toString(),
@@ -412,12 +495,11 @@ export const Web3Provider = ({ children }) => {
     }
   };
 
-  // Monitor transaction status with proper timeout
+  // Monitor transaction status
   const monitorTransaction = async (transactionHash) => {
     const toastId = toast.loading("Waiting for blockchain confirmation...");
 
     try {
-      // Set a reasonable timeout for testnets (3 minutes)
       const timeout = 3 * 60 * 1000;
       const startTime = Date.now();
 
@@ -437,7 +519,6 @@ export const Web3Provider = ({ children }) => {
             }
           }
 
-          // Wait before checking again
           await new Promise((resolve) => setTimeout(resolve, 3000));
         } catch (pollError) {
           console.warn("Error checking transaction status:", pollError);
@@ -445,7 +526,6 @@ export const Web3Provider = ({ children }) => {
         }
       }
 
-      // Timeout reached
       toast.error(
         "Confirmation taking longer than expected. Please check blockchain explorer.",
         { id: toastId }
@@ -458,27 +538,23 @@ export const Web3Provider = ({ children }) => {
     }
   };
 
-  // Main sendTransaction function - compatible with all components
+  // Main sendTransaction function
   const sendTransaction = async (transactionData) => {
     if (!web3 || !account) {
       throw new Error("Web3 not initialized or account not connected");
     }
 
+    const currencySymbol = currentNetworkConfig.nativeCurrency.symbol;
     const toastId = toast.loading("Preparing transaction...");
 
     try {
-      // Validate transaction data
       if (!transactionData.to || !web3Utils.isAddress(transactionData.to)) {
         throw new Error("Invalid recipient address");
       }
 
-      // Get optimized gas prices
       const gasPrices = await getOptimizedGasPrices();
-
-      // Estimate gas with proper buffer
       const gasLimit = await estimateGasForTransaction(transactionData);
 
-      // Prepare transaction parameters
       const txParams = {
         from: account,
         to: transactionData.to,
@@ -488,22 +564,22 @@ export const Web3Provider = ({ children }) => {
         gasPrice: gasPrices.gasPrice,
       };
 
-      // Convert value to wei if it's in ETH
       if (
         typeof txParams.value === "string" &&
         !txParams.value.startsWith("0x")
       ) {
         if (txParams.value.includes(".")) {
-          // It's an ETH amount, convert to wei
           txParams.value = web3Utils.toWei(txParams.value, "ether");
         }
       }
 
       console.log("Transaction parameters:", {
         ...txParams,
-        value: web3Utils.fromWei(txParams.value, "ether") + " ETH",
+        value:
+          web3Utils.fromWei(txParams.value, "ether") + ` ${currencySymbol}`,
         gasPrice: web3Utils.fromWei(txParams.gasPrice, "gwei") + " Gwei",
         gasLimit: gasLimit,
+        network: currentNetworkConfig.label,
       });
 
       // Check balance
@@ -525,7 +601,7 @@ export const Web3Provider = ({ children }) => {
         throw new Error(
           `Insufficient funds. Need ${parseFloat(shortfallEth).toFixed(
             6
-          )} more ETH.`
+          )} more ${currencySymbol}.`
         );
       }
 
@@ -533,7 +609,6 @@ export const Web3Provider = ({ children }) => {
         id: toastId,
       });
 
-      // Send transaction with timeout
       const sendPromise = web3.eth.sendTransaction(txParams);
       const timeoutPromise = new Promise((_, reject) =>
         setTimeout(
@@ -549,15 +624,13 @@ export const Web3Provider = ({ children }) => {
         throw new Error("No transaction hash received");
       }
 
-      // Add to pending transactions
       setPendingTransactions((prev) => new Set(prev).add(transactionHash));
 
       toast.success("Transaction submitted successfully!", { id: toastId });
 
-      // Start monitoring in background (non-blocking)
+      // Start monitoring in background
       monitorTransaction(transactionHash)
         .then((result) => {
-          // Remove from pending transactions
           setPendingTransactions((prev) => {
             const newSet = new Set(prev);
             newSet.delete(transactionHash);
@@ -567,7 +640,6 @@ export const Web3Provider = ({ children }) => {
           if (result.success) {
             console.log("✅ Transaction confirmed on chain:", transactionHash);
             toast.success("Transaction confirmed on blockchain!");
-            // Update balance after successful transaction
             updateBalance(account);
           } else {
             console.warn("⚠️ Transaction failed or timeout:", result);
@@ -588,11 +660,9 @@ export const Web3Provider = ({ children }) => {
       toast.dismiss(toastId);
       console.error("Transaction failed:", error);
 
-      // User-friendly error messages
       const errorMessages = {
         timeout: "Transaction timed out. Please try again.",
-        "insufficient funds":
-          "Insufficient funds for transaction. Please add ETH to your wallet.",
+        "insufficient funds": `Insufficient funds. Please add ${currencySymbol} to your wallet.`,
         rejected: "Transaction rejected by user.",
         revert: "Transaction reverted. Check contract requirements.",
         "out of gas": "Transaction requires more gas. Please try again.",
@@ -644,10 +714,19 @@ export const Web3Provider = ({ children }) => {
 
       const handleChainChanged = (newChainId) => {
         setChainId(newChainId);
-        if (newChainId !== EXPECTED_CHAIN_ID) {
-          toast.error("Please switch to Sepolia testnet");
+
+        // Auto-detect which of our supported networks the user switched to
+        const matchedNetwork = Object.entries(NETWORK_CONFIGS).find(
+          ([, config]) => config.chainId === newChainId
+        );
+
+        if (matchedNetwork) {
+          setSelectedNetwork(matchedNetwork[0]);
+          toast.success(`Connected to ${matchedNetwork[1].label}`);
         } else {
-          toast.success("Connected to Sepolia testnet");
+          toast.error(
+            `Unsupported network. Please switch to ${NETWORK_CONFIGS.sepolia.label} or ${NETWORK_CONFIGS.wirefluid.label}`
+          );
         }
       };
 
@@ -673,6 +752,15 @@ export const Web3Provider = ({ children }) => {
               setAccount(accounts[0]);
               setChainId(currentChainId);
               setConnected(true);
+
+              // Auto-detect network on reconnect
+              const matchedNetwork = Object.entries(NETWORK_CONFIGS).find(
+                ([, config]) => config.chainId === currentChainId
+              );
+              if (matchedNetwork) {
+                setSelectedNetwork(matchedNetwork[0]);
+              }
+
               await updateBalance(accounts[0]);
               console.log("✅ Auto-connect successful");
             } else {
@@ -718,17 +806,26 @@ export const Web3Provider = ({ children }) => {
         connected,
         connecting,
         pendingTransactions: Array.from(pendingTransactions),
-        web3Utils, // ✅ Add web3 utilities
+        web3Utils,
         connectWallet,
         disconnectWallet,
         switchToSepolia,
+        switchNetwork,
         sendTransaction,
         checkTransactionStatus,
         updateBalance,
         refreshBalance,
+        // Network info
+        selectedNetwork,
+        setSelectedNetwork: switchNetwork,
+        currentNetworkConfig,
+        networkConfigs: NETWORK_CONFIGS,
         isCorrectNetwork: chainId === EXPECTED_CHAIN_ID,
         expectedChainId: EXPECTED_CHAIN_ID,
         expectedChainIdDecimal: EXPECTED_CHAIN_ID_DECIMAL,
+        currencySymbol: currentNetworkConfig.nativeCurrency.symbol,
+        explorerUrl: currentNetworkConfig.blockExplorerUrls[0],
+        faucetUrl: currentNetworkConfig.faucetUrl,
       }}
     >
       {children}

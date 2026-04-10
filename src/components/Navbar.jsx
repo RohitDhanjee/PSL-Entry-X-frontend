@@ -3,6 +3,7 @@ import { Menu, X } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Button } from "@mui/material";
 import WalletButton from "./WalletButton";
+import NetworkSelector from "./NetworkSelector";
 import { useAuth } from "../context/AuthContext";
 import { useWeb3 } from "../context/Web3Context";
 
@@ -123,6 +124,13 @@ const Navbar = () => {
 
           {/* Right side buttons (Desktop) */}
           <div className="hidden md:flex md:items-center md:space-x-4">
+            {/* Network selector - only after sign in */}
+            {isAuthenticated && (
+              <div className="relative z-[9999]">
+                <NetworkSelector />
+              </div>
+            )}
+
             {/* Wrap wallet button so dropdown shows on top - only show when authenticated */}
             {isAuthenticated && (
               <div className="relative z-[9999]">
@@ -233,6 +241,13 @@ const Navbar = () => {
 
           {/* Mobile Auth Buttons */}
           <div className="pt-4 pb-3 border-t border-gray-200 px-4 space-y-2">
+            {/* Network selector in mobile - only after sign in */}
+            {isAuthenticated && (
+              <div className="py-2">
+                <NetworkSelector />
+              </div>
+            )}
+
             {/* Show WalletButton in mobile - only when authenticated */}
             {isAuthenticated && (
               <div className="py-2">

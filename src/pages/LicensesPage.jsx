@@ -126,7 +126,7 @@ const LicensesPage = () => {
     }
     
     // Show both if wallet available, or default to both
-    return `${CurrencyConverter.formatEth(amount)} (${CurrencyConverter.formatUsd(usdAmount)})`;
+    return `${CurrencyConverter.formatCrypto(amount, license.network)} (${CurrencyConverter.formatUsd(usdAmount)})`;
   };
 
   const getLicenseTypeInfo = (type) => {
@@ -413,7 +413,7 @@ const LicensesPage = () => {
                         Artwork Token ID
                       </div>
                       <Link
-                        to={`/artwork/${license.token_id}`}
+                        to={`/artwork/${license.artwork_id || license.token_id}`}
                         className="text-blue-600 hover:text-blue-800 font-medium flex items-center"
                       >
                         #{license.token_id}
@@ -584,7 +584,7 @@ const LicensesPage = () => {
                 {/* Action Buttons */}
                 <div className="p-4 bg-gray-50 border-t">
                   <Link
-                    to={`/artwork/${license.token_id}`}
+                    to={`/artwork/${license.artwork_id || license.token_id}`}
                     className="block w-full text-center px-4 py-2 bg-blue-800 text-white rounded-lg hover:bg-blue-900 transition-colors"
                   >
                     View Artwork

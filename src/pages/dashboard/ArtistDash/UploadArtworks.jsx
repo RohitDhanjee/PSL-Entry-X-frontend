@@ -19,6 +19,11 @@ import {
   Image as ImageIcon,
   CreditCard,
   Wallet,
+  Ticket,
+  MapPin,
+  Calendar,
+  Clock,
+  Armchair,
 } from "lucide-react";
 import {
   Button,
@@ -46,56 +51,7 @@ import { useSettings } from "../../../context/SettingsContext";
 import * as tf from "@tensorflow/tfjs";
 import * as blazeface from "@tensorflow-models/blazeface";
 
-// Enhanced validation schema with price and categories
-const schema = yup.object({
-  title: yup.string().required("Title is required").max(100, "Title too long"),
-  description: yup
-    .string()
-    .required("Description is required")
-    .max(1000, "Description too long"),
-  royalty_percentage: yup
-    .number()
-    .required("Royalty percentage is required")
-    .min(0, "Royalty cannot be negative")
-    .max(2000, "Royalty cannot exceed 20% (2000 basis points)")
-    .integer("Royalty must be a whole number"),
-  price: yup
-    .number()
-    .required("Price is required")
-    .min(0, "Price cannot be negative"),
-  medium_category: yup.string().required("Medium category is required"),
-  style_category: yup.string().required("Style category is required"),
-  subject_category: yup.string().required("Subject category is required"),
-  image: yup
-    .mixed()
-    .required("Image is required")
-    .test("fileSize", "File too large (max 10MB)", (value) => {
-      if (!value) return false;
-      return value.size <= 10 * 1024 * 1024; // 10MB limit
-    })
-    .test("fileType", "Unsupported file type", (value) => {
-      if (!value) return false;
-      return ["image/jpeg", "image/png", "image/gif", "image/webp"].includes(
-        value.type
-      );
-    })
-    .test("dimensions", "Image dimensions too large", async (value) => {
-      if (!value) return false;
-
-      // Check image dimensions
-      return new Promise((resolve) => {
-        const img = new Image();
-        img.onload = function () {
-          // Max 4000px on longest side
-          resolve(Math.max(this.width, this.height) <= 4000);
-        };
-        img.onerror = function () {
-          resolve(false);
-        };
-        img.src = URL.createObjectURL(value);
-      });
-    }),
-});
+// REMOVED: schema is now inside the component to handle dynamic PSL validation
 
 const dataURLtoFile = (dataurl, filename) => {
   if (!dataurl) return null;
@@ -118,20 +74,8 @@ const dataURLtoFile = (dataurl, filename) => {
 const UploadArtworks = () => {
   const navigate = useNavigate();
   const { enableCrypto, enablePayPal, loading: settingsLoading } = useSettings();
-  // Automatically switch payment method based on what is enabled
-  // ✅ Auto-select registration method based on available payment options
-  useEffect(() => {
-    if (!settingsLoading) {
-      if (enableCrypto && !enablePayPal) {
-        setRegistrationMethod("on-chain");
-      } else if (!enableCrypto && enablePayPal) {
-        setRegistrationMethod("off-chain");
-      }
-      // If both are enabled, keep current selection or default to "on-chain"
-    }
-  }, [enableCrypto, enablePayPal, settingsLoading]);
 
-  const { account, sendTransaction, isCorrectNetwork, connectWallet, switchToSepolia } = useWeb3();
+  const { account, sendTransaction, isCorrectNetwork, connectWallet, switchNetwork, selectedNetwork, currencySymbol, currentNetworkConfig } = useWeb3();
   const { isAuthenticated, isWalletConnected, user, connectPayPal } = useAuth();
 
   const loyaltyPercentage = [
@@ -184,6 +128,95 @@ const UploadArtworks = () => {
   const [registrationMethod, setRegistrationMethod] = useState("on-chain"); // NEW: "on-chain" or "off-chain"
   const [responsibleUseAddon, setResponsibleUseAddon] = useState(false); // NEW: Addon state
   
+  // ✅ AUTHORIZED PSL ISSUERS (Frontend Check)
+  // In a real app, this should be fetched from an API or part of user profile
+  const AUTHORIZED_PSL_ISSUERS = ["rohitdhanjee25@gmail.com", "admin@xdrm.com"];
+  const isAuthorizedIssuer = user && AUTHORIZED_PSL_ISSUERS.includes(user.email?.toLowerCase());
+
+  // PSL Smart-Ticketing States (Hackathon Demo)
+  const [isPSLTicket, setIsPSLTicket] = useState(false);
+  const [pslMetadata, setPslMetadata] = useState({
+    seat_number: "",
+    stand: "",
+    venue: "National Stadium, Karachi",
+    match_date: "",
+    match_time: "19:00"
+  });
+
+  // Automatically switch payment method based on what is enabled
+  // ✅ Auto-select registration method based on available payment options
+  useEffect(() => {
+    if (!settingsLoading) {
+      if (isPSLTicket) {
+        setRegistrationMethod("on-chain");
+        return;
+      }
+
+      if (enableCrypto && !enablePayPal) {
+        setRegistrationMethod("on-chain");
+      } else if (!enableCrypto && enablePayPal) {
+        setRegistrationMethod("off-chain");
+      }
+      // If both are enabled, keep current selection or default to "on-chain"
+    }
+  }, [enableCrypto, enablePayPal, settingsLoading, isPSLTicket]);
+  
+  // PSL Venue and Stand options
+  const pslVenues = [
+    "National Stadium, Karachi",
+    "Gaddafi Stadium, Lahore",
+    "Rawalpindi Cricket Stadium",
+    "Multan Cricket Stadium",
+    "Arbab Niaz Stadium, Peshawar"
+  ];
+  
+  const pslStands = [
+    "VIP Enclosure",
+    "Premium Enclosure",
+    "General Stand A",
+    "General Stand B",
+    "Family Stand",
+    "Student Stand"
+  ];
+  
+  // ✅ DYNAMIC VALIDATION SCHEMA
+  const schema = React.useMemo(() => {
+    return yup.object({
+      title: yup.string().required("Title is required").max(100, "Title too long"),
+      description: yup
+        .string()
+        .required("Description is required")
+        .max(1000, "Description too long"),
+      royalty_percentage: isPSLTicket 
+        ? yup.number().notRequired()
+        : yup.number()
+            .required("Royalty percentage is required")
+            .min(0, "Royalty cannot be negative")
+            .max(2000, "Royalty cannot exceed 20% (2000 basis points)")
+            .integer("Royalty must be a whole number"),
+      price: yup
+        .number()
+        .required("Price is required")
+        .min(0, "Price cannot be negative"),
+      medium_category: isPSLTicket ? yup.string().notRequired() : yup.string().required("Medium category is required"),
+      style_category: isPSLTicket ? yup.string().notRequired() : yup.string().required("Style category is required"),
+      subject_category: isPSLTicket ? yup.string().notRequired() : yup.string().required("Subject category is required"),
+      image: yup
+        .mixed()
+        .required("Image is required")
+        .test("fileSize", "File too large (max 10MB)", (value) => {
+          if (!value) return false;
+          return value.size <= 10 * 1024 * 1024; // 10MB limit
+        })
+        .test("fileType", "Unsupported file type", (value) => {
+          if (!value) return false;
+          return ["image/jpeg", "image/png", "image/gif", "image/webp"].includes(
+            value.type
+          );
+        }),
+    });
+  }, [isPSLTicket]);
+
   // ✅ NEW: Ref for auto-scroll
   const addonRef = useRef(null);
 
@@ -204,6 +237,7 @@ const UploadArtworks = () => {
     reset,
     setValue,
     trigger,
+    clearErrors,
   } = useForm({
     resolver: yupResolver(schema),
     defaultValues: {
@@ -923,15 +957,21 @@ const UploadArtworks = () => {
     console.log("Form submitted with data:", data);
     console.log("Validation passed:", validationPassed);
     console.log("Registration method:", registrationMethod);
+
+    if (isPSLTicket && registrationMethod !== "on-chain") {
+      toast.error("PSL Smart-Tickets can only be registered on-chain.", { duration: 5000 });
+      return;
+    }
+
     // ✅ ENHANCED: Validate all required fields before proceeding
     const requiredFields = {
       title: data.title,
       description: data.description,
       price: data.price,
-      royalty_percentage: data.royalty_percentage,
-      medium_category: data.medium_category,
-      style_category: data.style_category,
-      subject_category: data.subject_category,
+      royalty_percentage: isPSLTicket ? "0" : data.royalty_percentage,
+      medium_category: isPSLTicket ? "PSL_TICKET" : data.medium_category,
+      style_category: isPSLTicket ? "PSL_TICKET" : data.style_category,
+      subject_category: isPSLTicket ? "PSL_TICKET" : data.subject_category,
       image: data.image || uploadedFile,
     };
 
@@ -946,17 +986,40 @@ const UploadArtworks = () => {
     if (!requiredFields.price || requiredFields.price === "" || isNaN(requiredFields.price) || parseFloat(requiredFields.price) <= 0) {
       missingFields.push("Price (must be greater than 0)");
     }
-    if (!requiredFields.medium_category || requiredFields.medium_category === "") {
-      missingFields.push("Medium Category");
+    
+    // Only validate artwork categories if NOT a PSL ticket
+    if (!isPSLTicket) {
+      if (!requiredFields.medium_category || requiredFields.medium_category === "") {
+        missingFields.push("Medium Category");
+      }
+      if (!requiredFields.style_category || requiredFields.style_category === "") {
+        missingFields.push("Style Category");
+      }
+      if (!requiredFields.subject_category || requiredFields.subject_category === "") {
+        missingFields.push("Subject Category");
+      }
     }
-    if (!requiredFields.style_category || requiredFields.style_category === "") {
-      missingFields.push("Style Category");
-    }
-    if (!requiredFields.subject_category || requiredFields.subject_category === "") {
-      missingFields.push("Subject Category");
-    }
+
     if (!requiredFields.image) {
       missingFields.push("Image");
+    }
+
+    if (isPSLTicket) {
+      if (!pslMetadata.seat_number?.trim()) {
+        missingFields.push("Seat Number");
+      }
+      if (!pslMetadata.stand?.trim()) {
+        missingFields.push("Stand/Section");
+      }
+      if (!pslMetadata.venue?.trim()) {
+        missingFields.push("Venue");
+      }
+      if (!pslMetadata.match_date?.trim()) {
+        missingFields.push("Match Date");
+      }
+      if (!pslMetadata.match_time?.trim()) {
+        missingFields.push("Match Time");
+      }
     }
 
     if (missingFields.length > 0) {
@@ -977,10 +1040,10 @@ const UploadArtworks = () => {
 
       if (!isCorrectNetwork) {
         toast.error(
-          "Please switch to Sepolia testnet to register on-chain.",
+          `Please switch to ${currentNetworkConfig.label} to register on-chain.`,
           { duration: 5000 }
         );
-        const switched = await switchToSepolia();
+        const switched = await switchNetwork(selectedNetwork);
         if (!switched) return;
       }
     } else if (registrationMethod === "off-chain") {
@@ -1026,27 +1089,44 @@ const UploadArtworks = () => {
 
       // Create FormData with compressed image, categories, and price
       const formData = new FormData();
+      const effectiveRegistrationMethod = isPSLTicket ? "on-chain" : registrationMethod;
       formData.append("title", data.title);
       formData.append("description", data.description || "");
-      formData.append("registration_method", registrationMethod); // NEW: Use registration_method
-      formData.append("royalty_percentage", data.royalty_percentage.toString());
+      formData.append("registration_method", effectiveRegistrationMethod); // PSL tickets are on-chain only
+      formData.append("royalty_percentage", isPSLTicket ? "0" : data.royalty_percentage.toString());
       formData.append("price", finalPrice.toString());
-      formData.append("medium_category", data.medium_category);
-      formData.append("style_category", data.style_category);
-      formData.append("subject_category", data.subject_category);
+      formData.append("medium_category", isPSLTicket ? "PSL_SMART_TICKET" : data.medium_category);
+      formData.append("style_category", isPSLTicket ? "PSL_SMART_TICKET" : data.style_category);
+      formData.append("subject_category", isPSLTicket ? "PSL_SMART_TICKET" : data.subject_category);
       formData.append("ai_model", selectedAIModel);
-      formData.append("responsible_use_addon", responsibleUseAddon.toString());
+      formData.append("responsible_use_addon", isPSLTicket ? "false" : responsibleUseAddon.toString());
+      formData.append("network", currentNetworkConfig.shortLabel.toLowerCase()); // ✅ ADDED NETWORK
       formData.append("image", compressedImage, data.image.name);
 
       // Add other category fields if they exist
-      if (data.other_medium) {
-        formData.append("other_medium", data.other_medium);
+      if (!isPSLTicket) {
+        if (data.other_medium) {
+          formData.append("other_medium", data.other_medium);
+        }
+        if (data.other_style) {
+          formData.append("other_style", data.other_style);
+        }
+        if (data.other_subject) {
+          formData.append("other_subject", data.other_subject);
+        }
       }
-      if (data.other_style) {
-        formData.append("other_style", data.other_style);
-      }
-      if (data.other_subject) {
-        formData.append("other_subject", data.other_subject);
+      
+      // Explicitly add network to registration
+      formData.append("network", selectedNetwork || "wirefluid");
+      
+      // PSL Smart-Ticket metadata (Hackathon Demo)
+      if (isPSLTicket) {
+        formData.append("is_psl_ticket", "true");
+        formData.append("psl_seat_number", pslMetadata.seat_number);
+        formData.append("psl_stand", pslMetadata.stand);
+        formData.append("psl_venue", pslMetadata.venue);
+        formData.append("psl_match_date", pslMetadata.match_date);
+        formData.append("psl_match_time", pslMetadata.match_time);
       }
 
       // Phase 1: Register with enhanced validation
@@ -1145,14 +1225,19 @@ const UploadArtworks = () => {
             price: finalPrice,
             title: data.title,
             description: data.description,
+            network: selectedNetwork || "wirefluid",
             categories: {
               medium: data.medium_category,
-              style: data.style_category,
-              subject: data.subject_category,
+              style: isPSLTicket ? "PSL_SMART_TICKET" : data.style_category,
+              subject: isPSLTicket ? "PSL_SMART_TICKET" : data.subject_category,
               other_medium: data.other_medium || null,
               other_style: data.other_style || null,
               other_subject: data.other_subject || null,
             },
+            registration_method: preparation.registration_method || "on-chain",
+            // PSL Smart-Ticket data (Hackathon Demo)
+            is_psl_ticket: isPSLTicket,
+            psl_metadata: isPSLTicket ? pslMetadata : null
           });
 
           if (!confirmation.success) {
@@ -1171,7 +1256,7 @@ const UploadArtworks = () => {
         // Success
         setTransactionHash(txResponse.hash);
         localStorage.removeItem('artwork_upload_draft');
-        toast.success("Artwork registered successfully!");
+        toast.success(`${isPSLTicket ? "Ticket" : "Artwork"} registered successfully!`);
         reset();
         setCurrentStep("complete");
       }
@@ -1280,7 +1365,7 @@ const UploadArtworks = () => {
     if (priceInputMode === "usd") {
       return CurrencyConverter.formatUsd(priceValue);
     }
-    return CurrencyConverter.formatEth(priceValue);
+    return CurrencyConverter.formatCrypto(priceValue, selectedNetwork);
   };
 
   // Validation status component
@@ -1417,7 +1502,7 @@ const UploadArtworks = () => {
         <div className="mt-3 p-3 bg-red-100 rounded">
           <p className="text-xs text-red-600">
             <strong>Note:</strong> Uploading duplicate or AI-generated content
-            violates our platform policies. Please ensure your artwork is
+            violates our platform policies. Please ensure your {isPSLTicket ? "item" : "artwork"} is
             original and created by you.
           </p>
         </div>
@@ -1601,14 +1686,183 @@ const UploadArtworks = () => {
       )}
       className="mt-6 space-y-6"
     >
+      {/* PSL Ticket Toggle - Hackathon Demo (Only for Authorized Issuers) */}
+      {isAuthorizedIssuer && (
+        <div className="p-4 bg-gradient-to-r from-green-50 to-emerald-50 border border-green-200 rounded-lg">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <div className={`p-2 rounded-lg ${isPSLTicket ? 'bg-green-500' : 'bg-gray-300'}`}>
+                <Ticket className="w-5 h-5 text-white" />
+              </div>
+              <div>
+                <h4 className="font-medium text-gray-900">PSL Smart-Ticket</h4>
+                <p className="text-sm text-gray-500">
+                  Enable this for PSL match tickets with DRM protection
+                </p>
+              </div>
+            </div>
+            <FormControlLabel
+              control={
+                <Switch
+                  checked={isPSLTicket}
+                  onChange={(e) => {
+                    const isTicket = e.target.checked;
+                    setIsPSLTicket(isTicket);
+                    
+                    // ✅ Reset artwork-specific fields when toggling PSL mode
+                    if (isTicket) {
+                      setRegistrationMethod("on-chain");
+                      setValue("medium_category", "PSL_SMART_TICKET");
+                      setValue("style_category", "PSL_SMART_TICKET");
+                      setValue("subject_category", "PSL_SMART_TICKET");
+                      setValue("royalty_percentage", "0");
+                      setResponsibleUseAddon(false);
+                      
+                      // Clear stale validation errors for artwork fields
+                      clearErrors([
+                        "medium_category", 
+                        "style_category", 
+                        "subject_category", 
+                        "royalty_percentage"
+                      ]);
+                    } else {
+                      if (!enableCrypto && enablePayPal) {
+                        setRegistrationMethod("off-chain");
+                      }
+                      // Reset to empty for normal artwork mode
+                      setValue("medium_category", "");
+                      setValue("style_category", "");
+                      setValue("subject_category", "");
+                    }
+                  }}
+                  color="success"
+                />
+              }
+              label={isPSLTicket ? "ON" : "OFF"}
+              labelPlacement="start"
+            />
+          </div>
+          {isPSLTicket && (
+            <div className="mt-2 flex items-center gap-2">
+              <span className="inline-block px-2 py-1 bg-yellow-400 text-black text-xs font-bold rounded">
+                HACKATHON DEMO
+              </span>
+              <span className="inline-flex items-center px-2 py-1 rounded text-xs font-medium bg-green-100 text-green-800 border border-green-200">
+                <Shield className="w-3 h-3 mr-1" /> Authorized Issuer
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* PSL Metadata Fields - Show only when PSL is enabled */}
+      {isPSLTicket && (
+        <div className="p-4 bg-green-50 border border-green-200 rounded-lg space-y-4">
+          <h4 className="font-medium text-green-800 flex items-center gap-2">
+            <Ticket className="w-4 h-4" />
+            PSL Ticket Details
+          </h4>
+          
+          <div className="grid grid-cols-2 gap-4">
+            {/* Seat Number */}
+            <div>
+              <InputLabel htmlFor="seat_number">
+                <Armchair className="w-4 h-4 inline mr-1" />
+                Seat Number *
+              </InputLabel>
+              <Input
+                id="seat_number"
+                type="text"
+                value={pslMetadata.seat_number}
+                onChange={(e) => setPslMetadata({...pslMetadata, seat_number: e.target.value})}
+                placeholder="e.g., A-45"
+                fullWidth
+                required={isPSLTicket}
+              />
+            </div>
+            
+            {/* Stand */}
+            <div>
+              <InputLabel htmlFor="stand">Stand/Section *</InputLabel>
+              <select
+                id="stand"
+                value={pslMetadata.stand}
+                onChange={(e) => setPslMetadata({...pslMetadata, stand: e.target.value})}
+                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-green-500 focus:border-green-500"
+                required={isPSLTicket}
+              >
+                <option value="">Select Stand</option>
+                {pslStands.map(stand => (
+                  <option key={stand} value={stand}>{stand}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+          
+          {/* Venue */}
+          <div>
+            <InputLabel htmlFor="venue">
+              <MapPin className="w-4 h-4 inline mr-1" />
+              Venue *
+            </InputLabel>
+            <select
+              id="venue"
+              value={pslMetadata.venue}
+              onChange={(e) => setPslMetadata({...pslMetadata, venue: e.target.value})}
+              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-green-500 focus:border-green-500"
+              required={isPSLTicket}
+            >
+              {pslVenues.map(venue => (
+                <option key={venue} value={venue}>{venue}</option>
+              ))}
+            </select>
+          </div>
+          
+          <div className="grid grid-cols-2 gap-4">
+            {/* Match Date */}
+            <div>
+              <InputLabel htmlFor="match_date">
+                <Calendar className="w-4 h-4 inline mr-1" />
+                Match Date *
+              </InputLabel>
+              <Input
+                id="match_date"
+                type="date"
+                value={pslMetadata.match_date}
+                onChange={(e) => setPslMetadata({...pslMetadata, match_date: e.target.value})}
+                fullWidth
+                required={isPSLTicket}
+              />
+            </div>
+            
+            {/* Match Time */}
+            <div>
+              <InputLabel htmlFor="match_time">
+                <Clock className="w-4 h-4 inline mr-1" />
+                Match Time *
+              </InputLabel>
+              <Input
+                id="match_time"
+                type="time"
+                value={pslMetadata.match_time}
+                onChange={(e) => setPslMetadata({...pslMetadata, match_time: e.target.value})}
+                fullWidth
+                required={isPSLTicket}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
       <div>
-        <InputLabel htmlFor="title">Artwork Title *</InputLabel>
+        <InputLabel htmlFor="title">{isPSLTicket ? "Match Title *" : "Artwork Title *"}</InputLabel>
         <Input
           id="title"
           type="text"
           {...register("title")}
           error={!!errors.title}
           fullWidth
+          placeholder={isPSLTicket ? "e.g., Peshawar Zalmi vs Quetta Gladiators" : "Enter artwork title"}
         />
         {errors.title && (
           <p className="mt-1 text-sm text-red-600">{errors.title.message}</p>
@@ -1624,6 +1878,7 @@ const UploadArtworks = () => {
           {...register("description")}
           error={!!errors.description}
           fullWidth
+          placeholder={isPSLTicket ? "Match details, special notes, etc." : "Describe your artwork"}
         />
         {errors.description && (
           <p className="mt-1 text-sm text-red-600">
@@ -1634,7 +1889,7 @@ const UploadArtworks = () => {
 
        {/* Price Input with Currency Selection */}
        <div>
-        <InputLabel htmlFor="price">Price *</InputLabel>
+        <InputLabel htmlFor="price">{isPSLTicket ? "Ticket Price *" : "Price *"}</InputLabel>
         <div className="flex space-x-2">
           <div className="flex-1">
             <Input
@@ -1670,7 +1925,7 @@ const UploadArtworks = () => {
               })}
               error={!!errors.price}
               fullWidth
-              placeholder={priceInputMode === "usd" ? "Enter price in USD" : "Enter price in ETH"}
+              placeholder={priceInputMode === "usd" ? "Enter price in USD" : `Enter price in ${currencySymbol}`}
               // ✅ FIXED: Ensure value is controlled properly
               value={priceValue || ""}
             />
@@ -1698,7 +1953,7 @@ const UploadArtworks = () => {
               }}
               className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-purple-500 focus:border-purple-500"
             >
-              <option value="eth">ETH</option>
+              <option value="eth">{currencySymbol}</option>
               <option value="usd">USD</option>
             </select>
           </div>
@@ -1709,7 +1964,7 @@ const UploadArtworks = () => {
         {priceValue && !isNaN(priceValue) && parseFloat(priceValue) > 0 && (
           <p className="mt-1 text-sm text-gray-500">
             {priceInputMode === "usd" 
-              ? `≈ ${CurrencyConverter.formatEth(CurrencyConverter.usdToEth(parseFloat(priceValue)))}`
+              ? `≈ ${CurrencyConverter.formatCrypto(CurrencyConverter.usdToEth(parseFloat(priceValue)), selectedNetwork)}`
               : `≈ ${CurrencyConverter.formatUsd(CurrencyConverter.ethToUsd(parseFloat(priceValue)))}`
             }
           </p>
@@ -1730,12 +1985,13 @@ const UploadArtworks = () => {
             id="registration-method"
             value={registrationMethod}
             onChange={(e) => setRegistrationMethod(e.target.value)}
+            disabled={isPSLTicket}
             className="block w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-purple-500 focus:border-purple-500"
           >
             {enableCrypto && (
               <option value="on-chain">On-chain (Blockchain)</option>
             )}
-            {enablePayPal && (
+            {enablePayPal && !isPSLTicket && (
               <option value="off-chain">Off-chain (PayPal)</option>
             )}
           </select>
@@ -1743,8 +1999,10 @@ const UploadArtworks = () => {
         {/* 👆 REPLACED LOGIC END */}
 
         <p className="mt-1 text-xs text-gray-500">
-          {registrationMethod === "on-chain"
-            ? "Register on blockchain using MetaMask (requires ETH for gas fees only)"
+          {isPSLTicket
+            ? `PSL Smart-Tickets are restricted to on-chain registration using MetaMask on ${currentNetworkConfig.label}.`
+            : registrationMethod === "on-chain"
+            ? `Register on blockchain using MetaMask (requires ${currencySymbol} for gas fees only)`
             : "Register off-chain with PayPal payment. You can register on blockchain later from your dashboard."}
         </p>
 
@@ -1759,15 +2017,15 @@ const UploadArtworks = () => {
             </p>
             <ul className="text-xs text-yellow-700 mt-1 ml-4 list-disc">
               <li>Connect your MetaMask wallet</li>
-              <li>Switch to Sepolia testnet</li>
-              <li>Have ETH for gas fees (registration fee is free, only gas required)</li>
+              <li>Switch to {currentNetworkConfig.label}</li>
+              <li>Have {currencySymbol} for gas fees (registration fee is free, only gas required)</li>
             </ul>
             {!isWalletConnected && (
               <button
                 onClick={async () => {
                   const connected = await connectWallet();
                   if (connected && !isCorrectNetwork) {
-                    await switchToSepolia();
+                    await switchNetwork(selectedNetwork);
                   }
                 }}
                 className="mt-2 px-3 py-1 text-xs bg-yellow-600 text-white rounded hover:bg-yellow-700"
@@ -1778,7 +2036,7 @@ const UploadArtworks = () => {
           </div>
         )}
 
-        {registrationMethod === "off-chain" && requiresOffChainMethod && (
+        {registrationMethod === "off-chain" && !isPSLTicket && requiresOffChainMethod && (
           <div className="mt-3 p-3 bg-yellow-50 border border-yellow-200 rounded-lg">
             <p className="text-sm text-yellow-800 font-medium mb-1">
               ⚠️ Payment Method Required
@@ -1812,7 +2070,7 @@ const UploadArtworks = () => {
           </div>
         )}
 
-        {registrationMethod === "off-chain" && !requiresOffChainMethod && (
+        {registrationMethod === "off-chain" && !isPSLTicket && !requiresOffChainMethod && (
           <div className="mt-3 p-3 bg-green-50 border border-green-200 rounded-lg">
             <p className="text-sm text-green-800 font-medium">
               ✅ Ready to register off-chain
@@ -1824,172 +2082,176 @@ const UploadArtworks = () => {
         )}
       </div>
 
-      <div>
-        <InputLabel htmlFor="royalty_percentage">
-          Royalty Percentage *
-        </InputLabel>
-        <select
-          id="royalty_percentage"
-          className="block w-full pl-3 pr-10 py-2 text-base border-gray-300 focus:outline-none focus:ring-purple-500 focus:border-purple-500 sm:text-sm rounded-md"
-          {...register("royalty_percentage")}
-        >
-          {loyaltyPercentage.map((option) => (
-            <option key={option.id} value={option.value}>
-              {option.percentage}
-            </option>
-          ))}
-        </select>
-        {errors.royalty_percentage && (
-          <p className="mt-1 text-sm text-red-600">
-            {errors.royalty_percentage.message}
-          </p>
-        )}
-      </div>
+      {!isPSLTicket && (
+        <div>
+          <InputLabel htmlFor="royalty_percentage">
+            Royalty Percentage *
+          </InputLabel>
+          <select
+            id="royalty_percentage"
+            className="block w-full pl-3 pr-10 py-2 text-base border-gray-300 focus:outline-none focus:ring-purple-500 focus:border-purple-500 sm:text-sm rounded-md"
+            {...register("royalty_percentage")}
+          >
+            {loyaltyPercentage.map((option) => (
+              <option key={option.id} value={option.value}>
+                {option.percentage}
+              </option>
+            ))}
+          </select>
+          {errors.royalty_percentage && (
+            <p className="mt-1 text-sm text-red-600">
+              {errors.royalty_percentage.message}
+            </p>
+          )}
+        </div>
+      )}
 
       {/* Category Selection */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        {/* Medium Category */}
-        <div>
-          <FormControl fullWidth>
-            <InputLabel id="medium-category-label">
-              🎨 Medium / Technique *
-            </InputLabel>
-            <Select
-              id="medium_category"
-              labelId="medium-category-label"
-              label="🎨 Medium / Technique *"
-              {...register("medium_category")}
-              error={!!errors.medium_category}
-              disabled={categoriesLoading.medium}
-            >
-              <MenuItem value="" disabled>
-                {categoriesLoading.medium ? "Loading..." : "Select a medium"}
-              </MenuItem>
-              {categories.medium.map((category) => (
-                <MenuItem
-                  key={category.id || category.name}
-                  value={category.name}
-                >
-                  {category.name}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
-          {errors.medium_category && (
-            <p className="mt-1 text-sm text-red-600">
-              {errors.medium_category.message}
-            </p>
-          )}
-          {showOtherMedium && (
-            <div className="mt-2">
-              <InputLabel htmlFor="other_medium">
-                Specify Other Medium
+      {!isPSLTicket && (
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          {/* Medium Category */}
+          <div>
+            <FormControl fullWidth>
+              <InputLabel id="medium-category-label">
+                🎨 Medium / Technique *
               </InputLabel>
-              <Input
-                id="other_medium"
-                type="text"
-                {...register("other_medium")}
-                fullWidth
-                placeholder="Enter your medium"
-              />
-            </div>
-          )}
-        </div>
-
-        {/* Style Category */}
-        <div>
-          <FormControl fullWidth>
-            <InputLabel id="style-category-label">
-              🖼 Style / Movement *
-            </InputLabel>
-            <Select
-              id="style_category"
-              labelId="style-category-label"
-              label="🖼 Style / Movement *"
-              {...register("style_category")}
-              error={!!errors.style_category}
-              disabled={categoriesLoading.style}
-            >
-              <MenuItem value="" disabled>
-                {categoriesLoading.style ? "Loading..." : "Select a style"}
-              </MenuItem>
-              {categories.style.map((category) => (
-                <MenuItem
-                  key={category.id || category.name}
-                  value={category.name}
-                >
-                  {category.name}
+              <Select
+                id="medium_category"
+                labelId="medium-category-label"
+                label="🎨 Medium / Technique *"
+                {...register("medium_category")}
+                error={!!errors.medium_category}
+                disabled={categoriesLoading.medium}
+              >
+                <MenuItem value="" disabled>
+                  {categoriesLoading.medium ? "Loading..." : "Select a medium"}
                 </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
-          {errors.style_category && (
-            <p className="mt-1 text-sm text-red-600">
-              {errors.style_category.message}
-            </p>
-          )}
-          {showOtherStyle && (
-            <div className="mt-2">
-              <InputLabel htmlFor="other_style">Specify Other Style</InputLabel>
-              <Input
-                id="other_style"
-                type="text"
-                {...register("other_style")}
-                fullWidth
-                placeholder="Enter your style"
-              />
-            </div>
-          )}
-        </div>
+                {categories.medium.map((category) => (
+                  <MenuItem
+                    key={category.id || category.name}
+                    value={category.name}
+                  >
+                    {category.name}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+            {errors.medium_category && (
+              <p className="mt-1 text-sm text-red-600">
+                {errors.medium_category.message}
+              </p>
+            )}
+            {showOtherMedium && (
+              <div className="mt-2">
+                <InputLabel htmlFor="other_medium">
+                  Specify Other Medium
+                </InputLabel>
+                <Input
+                  id="other_medium"
+                  type="text"
+                  {...register("other_medium")}
+                  fullWidth
+                  placeholder="Enter your medium"
+                />
+              </div>
+            )}
+          </div>
 
-        {/* Subject Category */}
-        <div>
-          <FormControl fullWidth>
-            <InputLabel id="subject-category-label">
-              🌍 Subject Matter *
-            </InputLabel>
-            <Select
-              id="subject_category"
-              labelId="subject-category-label"
-              label="🌍 Subject Matter *"
-              {...register("subject_category")}
-              error={!!errors.subject_category}
-              disabled={categoriesLoading.subject}
-            >
-              <MenuItem value="" disabled>
-                {categoriesLoading.subject ? "Loading..." : "Select a subject"}
-              </MenuItem>
-              {categories.subject.map((category) => (
-                <MenuItem
-                  key={category.id || category.name}
-                  value={category.name}
-                >
-                  {category.name}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
-          {errors.subject_category && (
-            <p className="mt-1 text-sm text-red-600">
-              {errors.subject_category.message}
-            </p>
-          )}
-          {showOtherSubject && (
-            <div className="mt-2">
-              <InputLabel htmlFor="other_subject">
-                Specify Other Subject
+          {/* Style Category */}
+          <div>
+            <FormControl fullWidth>
+              <InputLabel id="style-category-label">
+                🖼 Style / Movement *
               </InputLabel>
-              <Input
-                id="other_subject"
-                type="text"
-                {...register("other_subject")}
-                fullWidth
-                placeholder="Enter your subject"
-              />
-            </div>
-          )}
+              <Select
+                id="style_category"
+                labelId="style-category-label"
+                label="🖼 Style / Movement *"
+                {...register("style_category")}
+                error={!!errors.style_category}
+                disabled={categoriesLoading.style}
+              >
+                <MenuItem value="" disabled>
+                  {categoriesLoading.style ? "Loading..." : "Select a style"}
+                </MenuItem>
+                {categories.style.map((category) => (
+                  <MenuItem
+                    key={category.id || category.name}
+                    value={category.name}
+                  >
+                    {category.name}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+            {errors.style_category && (
+              <p className="mt-1 text-sm text-red-600">
+                {errors.style_category.message}
+              </p>
+            )}
+            {showOtherStyle && (
+              <div className="mt-2">
+                <InputLabel htmlFor="other_style">Specify Other Style</InputLabel>
+                <Input
+                  id="other_style"
+                  type="text"
+                  {...register("other_style")}
+                  fullWidth
+                  placeholder="Enter your style"
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Subject Category */}
+          <div>
+            <FormControl fullWidth>
+              <InputLabel id="subject-category-label">
+                🌍 Subject Matter *
+              </InputLabel>
+              <Select
+                id="subject_category"
+                labelId="subject-category-label"
+                label="🌍 Subject Matter *"
+                {...register("subject_category")}
+                error={!!errors.subject_category}
+                disabled={categoriesLoading.subject}
+              >
+                <MenuItem value="" disabled>
+                  {categoriesLoading.subject ? "Loading..." : "Select a subject"}
+                </MenuItem>
+                {categories.subject.map((category) => (
+                  <MenuItem
+                    key={category.id || category.name}
+                    value={category.name}
+                  >
+                    {category.name}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+            {errors.subject_category && (
+              <p className="mt-1 text-sm text-red-600">
+                {errors.subject_category.message}
+              </p>
+            )}
+            {showOtherSubject && (
+              <div className="mt-2">
+                <InputLabel htmlFor="other_subject">
+                  Specify Other Subject
+                </InputLabel>
+                <Input
+                  id="other_subject"
+                  type="text"
+                  {...register("other_subject")}
+                  fullWidth
+                  placeholder="Enter your subject"
+                />
+              </div>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Show error message if categories failed to load */}
       {(categories.medium.some((cat) => cat.id === "error") ||
@@ -2004,60 +2266,62 @@ const UploadArtworks = () => {
         )}
 
       {/* Responsible Use Addon Switch - REDESIGNED */}
-      <div 
-        ref={addonRef}
-        className={`p-6 rounded-2xl border-2 transition-all duration-300 ${
-          responsibleUseAddon 
-            ? "bg-purple-50 border-purple-200 shadow-md transform scale-[1.01]" 
-            : "bg-gray-50 border-gray-100 opacity-80 hover:opacity-100"
-        }`}
-      >
-        <div className="flex items-start justify-between gap-4">
-          <div className="flex-1">
-            <div className="flex items-center gap-3 mb-2">
-              <div className={`p-2 rounded-lg transition-colors ${
-                responsibleUseAddon ? "bg-purple-600 text-white" : "bg-gray-200 text-gray-500"
-              }`}>
-                <Shield size={20} />
+      {!isPSLTicket && (
+        <div 
+          ref={addonRef}
+          className={`p-6 rounded-2xl border-2 transition-all duration-300 ${
+            responsibleUseAddon 
+              ? "bg-purple-50 border-purple-200 shadow-md transform scale-[1.01]" 
+              : "bg-gray-50 border-gray-100 opacity-80 hover:opacity-100"
+          }`}
+        >
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex-1">
+              <div className="flex items-center gap-3 mb-2">
+                <div className={`p-2 rounded-lg transition-colors ${
+                  responsibleUseAddon ? "bg-purple-600 text-white" : "bg-gray-200 text-gray-500"
+                }`}>
+                  <Shield size={20} />
+                </div>
+                <h4 className={`text-lg font-bold transition-colors ${
+                  responsibleUseAddon ? "text-purple-900" : "text-gray-700"
+                }`}>
+                  Responsible Use Addon
+                </h4>
+                {responsibleUseAddon && (
+                  <span className="bg-purple-600 text-white text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider animate-pulse">
+                    Enabled
+                  </span>
+                )}
               </div>
-              <h4 className={`text-lg font-bold transition-colors ${
-                responsibleUseAddon ? "text-purple-900" : "text-gray-700"
+              <p className={`text-sm leading-relaxed transition-colors ${
+                responsibleUseAddon ? "text-purple-700" : "text-gray-500"
               }`}>
-                Responsible Use Addon
-              </h4>
-              {responsibleUseAddon && (
-                <span className="bg-purple-600 text-white text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider animate-pulse">
-                  Enabled
-                </span>
-              )}
+                Allow your {isPSLTicket ? "image" : "artwork"} to be used for responsible AI training and non-commercial ethical usage. 
+                This helps build a safer creative ecosystem while earning you a small additional surcharge.
+              </p>
             </div>
-            <p className={`text-sm leading-relaxed transition-colors ${
-              responsibleUseAddon ? "text-purple-700" : "text-gray-500"
-            }`}>
-              Allow your artwork to be used for responsible AI training and non-commercial ethical usage. 
-              This helps build a safer creative ecosystem while earning you a small additional surcharge.
-            </p>
+            <div className="flex flex-col items-center gap-2">
+              <Switch
+                checked={responsibleUseAddon}
+                onChange={(e) => setResponsibleUseAddon(e.target.checked)}
+                color="secondary"
+                className="transform scale-125"
+              />
+              <span className="text-[10px] font-bold text-gray-400 uppercase">
+                {responsibleUseAddon ? "Active" : "Off"}
+              </span>
+            </div>
           </div>
-          <div className="flex flex-col items-center gap-2">
-            <Switch
-              checked={responsibleUseAddon}
-              onChange={(e) => setResponsibleUseAddon(e.target.checked)}
-              color="secondary"
-              className="transform scale-125"
-            />
-            <span className="text-[10px] font-bold text-gray-400 uppercase">
-              {responsibleUseAddon ? "Active" : "Off"}
-            </span>
-          </div>
+          
+          {responsibleUseAddon && (
+            <div className="mt-4 pt-4 border-t border-purple-100 flex items-center gap-2 text-xs text-purple-600 font-medium animate-in slide-in-from-top-2">
+              <CheckCircle size={14} />
+              Addon will be registered on the blockchain with your {isPSLTicket ? "ticket" : "artwork"}.
+            </div>
+          )}
         </div>
-        
-        {responsibleUseAddon && (
-          <div className="mt-4 pt-4 border-t border-purple-100 flex items-center gap-2 text-xs text-purple-600 font-medium animate-in slide-in-from-top-2">
-            <CheckCircle size={14} />
-            Addon will be registered on the blockchain with your artwork.
-          </div>
-        )}
-      </div>
+      )}
 
       {/* Validation Summary */}
       {(duplicateCheck || aiClassification) && (
@@ -2150,7 +2414,9 @@ const UploadArtworks = () => {
             <span className="ml-2">Registering...</span>
           </div>
         ) : (
-          `Register Your Artwork (${registrationMethod === 'on-chain' ? 'On-chain' : 'Off-chain'})`
+          isPSLTicket 
+            ? `Register PSL Ticket (${registrationMethod === 'on-chain' ? 'On-chain' : 'Off-chain'})`
+            : `Register Your Artwork (${registrationMethod === 'on-chain' ? 'On-chain' : 'Off-chain'})`
         )}
       </Button>
     </form>
@@ -2160,7 +2426,7 @@ const UploadArtworks = () => {
     <div className="mt-8 text-center">
       <div className="animate-spin rounded-full h-16 w-16 border-t-2 border-b-2 border-purple-800 mx-auto"></div>
       <h3 className="mt-6 text-lg font-medium text-gray-900">
-        Registering your artwork on blockchain
+        Registering your {isPSLTicket ? "ticket" : "artwork"} on blockchain
       </h3>
       <p className="mt-2 text-sm text-gray-500">
         This may take a few moments...
@@ -2221,10 +2487,10 @@ const UploadArtworks = () => {
         </svg>
       </div>
       <h3 className="mt-6 text-lg font-medium text-gray-900">
-        Artwork has been registered!
+        {isPSLTicket ? "Ticket" : "Artwork"} has been registered!
       </h3>
       <p className="mt-2 text-sm text-gray-500">
-        Your artwork is now on the blockchain and ready to be licensed
+        Your {isPSLTicket ? "ticket" : "artwork"} is now on the blockchain and ready to be licensed
       </p>
 
       {transactionHash && (
@@ -2273,7 +2539,7 @@ const UploadArtworks = () => {
           onClick={() => navigate("/dashboard/artworks")}
           className="!font-bold !ms-2"
         >
-          View My Artworks
+          View My {isPSLTicket ? "Tickets" : "Artworks"}
         </Button>
       </div>
     </div>
@@ -2281,19 +2547,22 @@ const UploadArtworks = () => {
 
   // ✅ Don't block access - show requirements during registration flow instead
   const requiresWallet = registrationMethod === "on-chain" && !isWalletConnected;
-  const requiresOffChainMethod = registrationMethod === "off-chain" &&
+  const requiresOffChainMethod = !isPSLTicket && registrationMethod === "off-chain" &&
     UserIdentifier.getAvailableOffChainPaymentMethods(user).length === 0;
 
   return (
     <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
       <div className="mb-6">
-        <h1 className="text-2xl font-bold text-gray-900">Upload Artwork</h1>
+        <h1 className="text-2xl font-bold text-gray-900">
+          {isPSLTicket ? "Upload PSL Smart-Ticket" : "Upload Artwork"}
+        </h1>
         <p className="mt-1 text-sm text-gray-500">
-          Register your digital creation on the blockchain to protect your
-          ownership
+          {isPSLTicket 
+            ? "Issue a secure, DRM-protected ticket for your match or event"
+            : "Register your digital creation on the blockchain to protect your ownership"}
         </p>
         <p className="mt-1 text-sm text-red-500">
-          *Note: Please do not upload artworks containing human faces or
+          *Note: Please do not upload {isPSLTicket ? "images" : "artworks"} containing human faces or
           AI-generated content.
         </p>
       </div>

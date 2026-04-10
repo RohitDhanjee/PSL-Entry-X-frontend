@@ -9,7 +9,7 @@ import LoadingSpinner from '../../../components/common/LoadingSpinner';
 import toast from 'react-hot-toast';
 
 const Wallets = () => {
-  const { account, isCorrectNetwork, balance } = useWeb3();
+  const { account, isCorrectNetwork, balance, selectedNetwork, explorerUrl } = useWeb3();
   const { isAuthenticated, isWalletConnected, user } = useAuth();
 
   const [isLoading, setIsLoading] = useState(true);
@@ -112,7 +112,7 @@ const Wallets = () => {
       const usdAmount = CurrencyConverter.ethToUsd(amount);
       return CurrencyConverter.formatUsd(usdAmount);
     }
-    return CurrencyConverter.formatEth(amount);
+    return CurrencyConverter.formatCrypto(amount, tx.network);
   };
 
   // ✅ Remove blocking - users can view wallet page with any payment method
@@ -150,7 +150,7 @@ const Wallets = () => {
                 <div>
                   <p className="text-sm font-medium text-gray-500">Total Royalties</p>
                   <p className="text-xl font-semibold text-gray-900">
-                    {isLoading ? '...' : CurrencyConverter.formatDual(royaltyEarnings)}
+                    {isLoading ? '...' : CurrencyConverter.formatCrypto(royaltyEarnings, selectedNetwork)}
                   </p>
                 </div>
               </div>
@@ -194,7 +194,7 @@ const Wallets = () => {
                   <p className="mt-1 text-sm text-gray-500">Ready to withdraw</p>
                 </div>
                 <div className="text-3xl font-bold text-gray-900">
-                  {isLoading ? '...' : CurrencyConverter.formatDual(royaltyEarnings)}
+                  {isLoading ? '...' : CurrencyConverter.formatCrypto(royaltyEarnings, selectedNetwork)}
                 </div>
               </div>
               <div className="mt-6">
@@ -277,11 +277,11 @@ const Wallets = () => {
                         </span>
                         {tx.tx_hash && (
                           <a 
-                            href={`https://sepolia.etherscan.io/tx/${tx.tx_hash}`} 
+                            href={`${explorerUrl}/tx/${tx.tx_hash}`} 
                             target="_blank" 
                             rel="noopener noreferrer"
                             className="ml-3 text-purple-600 hover:text-purple-800"
-                            title="View on Etherscan"
+                            title="View on Explorer"
                           >
                             <ArrowUpRight className="w-4 h-4" />
                           </a>
@@ -315,7 +315,7 @@ const Wallets = () => {
                       <p className="text-xs text-gray-500">Ethereum</p>
                       {balance && (
                         <p className="text-xs text-green-600 mt-1">
-                          Balance: {CurrencyConverter.formatEth(balance)}
+                          Balance: {CurrencyConverter.formatCrypto(balance, selectedNetwork)}
                         </p>
                       )}
                     </div>

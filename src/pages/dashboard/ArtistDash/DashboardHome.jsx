@@ -1,7 +1,10 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import BoxCard from '../../../components/dashboard/BoxCard';
-import { artworksAPI, licensesAPI, transactionsAPI } from '../../../services/api';
+import { artworksAPI, licensesAPI, transactionsAPI, pslAPI } from '../../../services/api';
 import { useAuth } from '../../../context/AuthContext';
+import { useNavigate } from 'react-router-dom';
+import { Ticket, QrCode, ChevronRight, Info, Shield } from 'lucide-react';
+import { useWeb3 } from '../../../context/Web3Context';
 import { UserIdentifier, CurrencyConverter } from '../../../utils/currencyUtils';
 
 // Simple in-memory cache with TTL (Time To Live)
@@ -61,7 +64,11 @@ const StatCard = React.memo(({ stat, index }) => (
 StatCard.displayName = 'StatCard';
 
 const DashboardHome = () => {
+  const navigate = useNavigate();
   const { user } = useAuth();
+  const { account, isCorrectNetwork, balance, selectedNetwork } = useWeb3();
+  const [pslTickets, setPslTickets] = useState([]);
+  const [pslLoading, setPslLoading] = useState(false);
   const [stats, setStats] = useState([
     { label: 'Total Artworks Uploaded', value: 0, loading: true },
     { label: 'Total Earning', value: '$0', loading: true },
@@ -187,11 +194,11 @@ const DashboardHome = () => {
         // Format earnings based on capabilities
         const usdEarnings = CurrencyConverter.ethToUsd(totalEarnings);
         if (hasWallet) {
-          formattedEarnings = `${CurrencyConverter.formatEth(totalEarnings)} (${CurrencyConverter.formatUsd(usdEarnings)})`;
+          formattedEarnings = `${CurrencyConverter.formatCrypto(totalEarnings, selectedNetwork)} (${CurrencyConverter.formatUsd(usdEarnings)})`;
         } else if (hasPayPal) {
           formattedEarnings = CurrencyConverter.formatUsd(usdEarnings);
         } else {
-          formattedEarnings = `${CurrencyConverter.formatEth(totalEarnings)} (${CurrencyConverter.formatUsd(usdEarnings)})`;
+          formattedEarnings = `${CurrencyConverter.formatCrypto(totalEarnings, selectedNetwork)} (${CurrencyConverter.formatUsd(usdEarnings)})`;
         }
         
         // Update earnings stat progressively
@@ -204,6 +211,13 @@ const DashboardHome = () => {
           idx === 1 ? { ...stat, loading: false } : stat
         ));
       }
+
+      // Fetch PSL tickets (NEW)
+      setPslLoading(true);
+      const pslResponse = await pslAPI.getMyTickets();
+      const tickets = pslResponse?.data || [];
+      setPslTickets(tickets);
+      setPslLoading(false);
 
       // Cache the final results using already calculated values
       const finalStats = [
@@ -236,7 +250,7 @@ const DashboardHome = () => {
     } finally {
       isFetchingRef.current = false;
     }
-  }, [userIdentifier, hasWallet, hasPayPal]);
+  }, [userIdentifier, hasWallet, hasPayPal, selectedNetwork]);
 
   useEffect(() => {
     if (userIdentifier) {
@@ -360,12 +374,91 @@ const DashboardHome = () => {
         </div>
 
         {/* Box Cards Grid - Using memoized props */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-10">
           <BoxCard {...boxCardProps.artworks} />
           <BoxCard {...boxCardProps.licenses} />
           <BoxCard {...boxCardProps.activeLicenses} />
           <BoxCard {...boxCardProps.piracy} />
         </div>
+
+        {/* ✅ NEW: PSL Smart-Tickets Section for Fans */}
+        {!pslLoading && pslTickets.length > 0 && (
+          <div className="mb-10 animate-in fade-in slide-in-from-bottom-4 duration-700">
+            <div className="flex items-center justify-between mb-4">
+              <div className="flex items-center gap-3">
+                <div className="p-2 bg-gradient-to-br from-green-500 to-emerald-600 rounded-lg shadow-md shadow-green-500/20">
+                  <Ticket className="w-6 h-6 text-white" />
+                </div>
+                <div>
+                  <h2 className="text-xl font-bold text-gray-900">My PSL Smart-Tickets</h2>
+                  <p className="text-sm text-gray-500">Fast access to your match entry passes</p>
+                </div>
+              </div>
+              <button 
+                onClick={() => navigate('/dashboard/psl-tickets')}
+                className="text-sm font-semibold text-emerald-600 hover:text-emerald-700 flex items-center gap-1 group transition-all"
+              >
+                View Hub <ChevronRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {pslTickets.slice(0, 3).map((ticket) => (
+                <div 
+                  key={ticket.ticket_id}
+                  className="group relative bg-white rounded-2xl border border-gray-100 shadow-sm hover:shadow-xl hover:border-emerald-500/30 transition-all duration-300 overflow-hidden"
+                >
+                  <div className="h-24 bg-gradient-to-br from-emerald-600 to-green-700 relative">
+                    {ticket.image_url && (
+                      <img 
+                        src={ticket.image_url} 
+                        alt={ticket.title} 
+                        className="w-full h-full object-cover opacity-60 mix-blend-overlay"
+                      />
+                    )}
+                    <div className="absolute inset-0 p-4 flex flex-col justify-end">
+                      <span className="text-xs font-bold text-emerald-100/80 uppercase tracking-widest">DRM PROTECTED</span>
+                      <h3 className="text-white font-bold truncate">{ticket.title}</h3>
+                    </div>
+                  </div>
+                  
+                  <div className="p-4">
+                    <div className="flex flex-col gap-1 mb-4">
+                      <div className="flex items-center gap-2 text-sm text-gray-600">
+                        <Shield className="w-4 h-4 text-emerald-500" />
+                        <span className="font-medium">Seat {ticket.seat_number}</span>
+                      </div>
+                      <div className="flex items-center gap-2 text-xs text-gray-400">
+                        <Info className="w-3.5 h-3.5" />
+                        <span>{ticket.venue || 'TBA'}</span>
+                      </div>
+                    </div>
+
+                    <button 
+                      onClick={() => navigate('/dashboard/psl-tickets')}
+                      className="w-full py-2.5 bg-gray-900 hover:bg-black text-white rounded-xl text-sm font-semibold flex items-center justify-center gap-2 transition-colors group-hover:bg-emerald-600"
+                    >
+                      <QrCode className="w-4 h-4" />
+                      Reveal Entry Pass
+                    </button>
+                  </div>
+                </div>
+              ))}
+              
+              {pslTickets.length > 3 && (
+                <button 
+                  onClick={() => navigate('/dashboard/psl-tickets')}
+                  className="h-full min-h-[160px] flex flex-col items-center justify-center gap-2 bg-gray-50 rounded-2xl border-2 border-dashed border-gray-200 hover:border-emerald-300 hover:bg-emerald-50 transition-all group"
+                >
+                  <div className="w-10 h-10 rounded-full bg-white shadow-sm flex items-center justify-center text-gray-400 group-hover:text-emerald-500 transition-colors">
+                    <ChevronRight className="w-6 h-6" />
+                  </div>
+                  <span className="text-sm font-medium text-gray-500 group-hover:text-emerald-600">View {pslTickets.length - 3} more tickets</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Additional Info Section */}
         <div className="mt-10 bg-white rounded-xl shadow-md p-6">

@@ -22,7 +22,8 @@ const WalletButton = () => {
     disconnectWallet,
     isCorrectNetwork,
     switchToSepolia,
-    refreshBalance, // ✅ Move this here
+    refreshBalance,
+    currencySymbol,
   } = useWeb3();
 
   const {
@@ -183,7 +184,7 @@ const WalletButton = () => {
               {account.substring(account.length - 4)}
             </span>
             <span className="text-xs text-gray-500">
-              {balance && balance !== "0" ? `${balance} ETH` : "Loading..."}
+              {balance && balance !== "0" ? `${balance} ${currencySymbol}` : "Loading..."}
             </span>
           </div>
           <button

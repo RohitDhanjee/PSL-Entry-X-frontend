@@ -43,7 +43,7 @@ const setCachedLicenses = (key, data) => {
 };
 
 const Licenses = () => {
-  const { account, isCorrectNetwork, sendTransaction } = useWeb3();
+  const { account, isCorrectNetwork, sendTransaction, selectedNetwork, explorerUrl } = useWeb3();
   const { isAuthenticated, isWalletConnected, user } = useAuth();
 
   const [licenses, setLicenses] = useState([]);
@@ -477,8 +477,8 @@ const Licenses = () => {
       const usdAmount = CurrencyConverter.ethToUsd(amount);
       return CurrencyConverter.formatUsd(usdAmount);
     }
-    return CurrencyConverter.formatEth(amount);
-  }, []);
+    return CurrencyConverter.formatCrypto(amount, license.network);
+  }, [selectedNetwork]);
 
   // ⚡ OPTIMIZED: Memoize display helper functions
   const getLicenseTypeDisplay = useCallback((type) => {
@@ -647,9 +647,10 @@ const Licenses = () => {
                           <div>
                             <div className="text-sm text-gray-600 mb-1">License Fee</div>
                             <div className="font-mono text-sm font-semibold">
-                              {CurrencyConverter.formatEth(
-                                parseFloat(blockchainInfo.license_fee_wei ?? blockchainInfo.license?.license_fee_wei ?? 0) / 1e18
-                              )}
+                               {CurrencyConverter.formatCrypto(
+                                 parseFloat(blockchainInfo.license_fee_wei ?? blockchainInfo.license?.license_fee_wei ?? 0) / 1e18,
+                                 blockchainInfo.network || blockchainInfo.license?.network
+                               )}
                             </div>
                           </div>
                         ) : null}
@@ -657,9 +658,10 @@ const Licenses = () => {
                           <div>
                             <div className="text-sm text-gray-600 mb-1">Total Amount</div>
                             <div className="font-mono text-sm font-semibold text-green-700">
-                              {CurrencyConverter.formatEth(
-                                parseFloat(blockchainInfo.total_amount_wei ?? blockchainInfo.license?.total_amount_wei ?? 0) / 1e18
-                              )}
+                               {CurrencyConverter.formatCrypto(
+                                 parseFloat(blockchainInfo.total_amount_wei ?? blockchainInfo.license?.total_amount_wei ?? 0) / 1e18,
+                                 blockchainInfo.network || blockchainInfo.license?.network
+                               )}
                             </div>
                           </div>
                         ) : null}
@@ -689,7 +691,7 @@ const Licenses = () => {
                               Blockchain Transaction
                             </div>
                             <a
-                              href={`https://sepolia.etherscan.io/tx/${blockchainInfo.transaction_hash || blockchainInfo.license?.transaction_hash}`}
+                              href={`${explorerUrl}/tx/${blockchainInfo.transaction_hash || blockchainInfo.license?.transaction_hash}`}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="text-sm font-mono text-blue-600 hover:text-blue-800 break-all flex items-center"

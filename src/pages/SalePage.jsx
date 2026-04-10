@@ -24,7 +24,8 @@ import { useImageProtection } from "../hooks/useImageProtection";
 import ProtectedImage from "../components/common/ProtectedImage";
 
 const SalePage = () => {
-  const { tokenId } = useParams();
+  const { artworkId } = useParams();
+  const tokenId = artworkId; // Legacy alias for compatibility
   const navigate = useNavigate();
   const {
     account,
@@ -35,11 +36,15 @@ const SalePage = () => {
     web3Utils,
     connectWallet,
     switchToSepolia,
+    currentNetworkConfig,
+    currencySymbol,
+    explorerUrl,
+    selectedNetwork,
   } = useWeb3();
   const { isAuthenticated, user } = useAuth();
   const { enablePayPal, enableCrypto } = useSettings();
   const [platformFeeRate, setPlatformFeeRate] = useState(0.05);
-  
+
   // ✅ Add image protection hook
   useImageProtection(true);
 
@@ -62,10 +67,10 @@ const SalePage = () => {
 
   // Fetch artwork data
   useEffect(() => {
-    if (tokenId) {
+    if (artworkId) {
       fetchArtworkData();
     }
-  }, [tokenId]);
+  }, [artworkId]);
 
   // Fetch dynamic platform fee
   useEffect(() => {
@@ -176,7 +181,7 @@ const SalePage = () => {
       if (isCryptoOwner || isPayPalOwner || isBlockchainOwner) {
         console.log("✅ User is the owner, redirecting to artwork detail page");
         toast("This is your artwork. You cannot purchase your own artwork.");
-        navigate(`/artwork/${tokenId}`);
+        navigate(`/artwork/${artworkId}`);
       }
     }
   }, [
@@ -184,7 +189,7 @@ const SalePage = () => {
     userIdentifier,
     blockchainInfo,
     loading,
-    tokenId,
+    artworkId,
     navigate,
     artwork,
   ]);
@@ -194,11 +199,11 @@ const SalePage = () => {
     setError(null);
 
     try {
-      console.log("🔄 Fetching artwork data for token:", tokenId);
+      console.log("🔄 Fetching artwork data for token:", artworkId);
 
       const [artworkRes, blockchainRes] = await Promise.allSettled([
-        artworksAPI.getById(tokenId),
-        artworksAPI.getBlockchainInfo(tokenId),
+        artworksAPI.getById(artworkId),
+        artworksAPI.getBlockchainInfo(artworkId),
       ]);
 
       let artworkData = null;
@@ -258,7 +263,7 @@ const SalePage = () => {
         console.warn("⚠️ Failed to fetch blockchain data:", blockchainRes.reason);
         // Create fallback blockchain data from artwork
         const fallbackBlockchainData = {
-          token_id: parseInt(tokenId),
+          token_id: artworkData?.token_id,
           owner: artworkData?.owner_address || artworkData?.owner_id || "Unknown",
           creator: artworkData?.creator_address || artworkData?.creator_id || "Unknown",
           royalty_percentage: artworkData?.royalty_percentage || 0,
@@ -780,11 +785,11 @@ const SalePage = () => {
       }
 
       if (!isCorrectNetwork) {
-        toast.error("Please switch to Sepolia testnet to proceed with the purchase");
-        setError("Wrong network. Please switch to Sepolia testnet to make purchases.");
+        toast.error(`Please switch to ${currentNetworkConfig.label} to proceed with the purchase`);
+        setError(`Wrong network. Please switch to ${currentNetworkConfig.label} to make purchases.`);
         const switched = await switchToSepolia();
         if (!switched) {
-          setError("Please switch to Sepolia testnet to make purchases.");
+          setError(`Please switch to ${currentNetworkConfig.label} to make purchases.`);
           return;
         }
         // Clear error if network switch successful
@@ -866,10 +871,11 @@ const SalePage = () => {
       const requiredBalance = price + 0.01; // Include gas estimate
 
       if (balanceEth < requiredBalance) {
+        const symbol = CurrencyConverter.getSymbol(artwork?.network);
         toast.error(
           `Insufficient balance. Need ${requiredBalance.toFixed(
             4
-          )} ETH, have ${balanceEth} ETH`
+          )} ${symbol}, have ${balanceEth} ${symbol}`
         );
         return;
       }
@@ -919,7 +925,8 @@ const SalePage = () => {
 
       // ✅ FIXED: Send proper request body with correct field names
       const prepareResponse = await artworksAPI.prepareSaleTransaction({
-        token_id: parseInt(tokenId),
+        token_id: parseInt(artwork.token_id || 0),
+        artwork_id: artworkId,
         buyer_address: account || userIdentifier,
         seller_address: blockchainInfo.owner,
         sale_price_wei: salePriceWei, // ✅ Send wei value, not ETH
@@ -1024,7 +1031,8 @@ const SalePage = () => {
           // ✅ FIXED: Send proper confirmation data
           await artworksAPI.confirmSale({
             tx_hash: result.hash,
-            token_id: parseInt(tokenId),
+            token_id: parseInt(artwork.token_id || 0),
+            artwork_id: artworkId,
             buyer_address: account,
             seller_address: blockchainInfo.owner,
             sale_price_wei: salePriceWei, // Use the wei value we calculated
@@ -1041,7 +1049,7 @@ const SalePage = () => {
           await fetchArtworkData();
 
           setTimeout(() => {
-            navigate(`/artwork/${tokenId}`);
+            navigate(`/artwork/${artworkId}`);
           }, 2000);
         } catch (confirmationError) {
           console.error("Sale confirmation failed:", confirmationError);
@@ -1150,7 +1158,7 @@ const SalePage = () => {
       const usdAmount = CurrencyConverter.ethToUsd(amount);
       return CurrencyConverter.formatUsd(usdAmount);
     }
-    return CurrencyConverter.formatEth(amount);
+    return CurrencyConverter.formatCrypto(amount, artwork?.network);
   };
 
   // Format simulation values
@@ -1160,7 +1168,7 @@ const SalePage = () => {
     if (paymentMethod === "paypal") {
       return CurrencyConverter.formatUsd(CurrencyConverter.ethToUsd(ethValue));
     }
-    return CurrencyConverter.formatEth(ethValue);
+    return CurrencyConverter.formatCrypto(ethValue, artwork?.network);
   };
 
   if (loading) {
@@ -1664,7 +1672,7 @@ const SalePage = () => {
                             </p>
                           </div>
                           <span className="font-mono text-gray-500 text-xs">
-                            ~{CurrencyConverter.formatEth(gasEstimate)}
+                            ~{CurrencyConverter.formatCrypto(gasEstimate, artwork?.network)}
                           </span>
                         </div>
                       </div>
@@ -1679,7 +1687,7 @@ const SalePage = () => {
                     <div className="flex justify-between items-center">
                       <span className="text-sm text-gray-600">Your balance:</span>
                       <span className="text-sm font-mono font-medium text-gray-900">
-                        {balance} ETH
+                        {balance} {CurrencyConverter.getSymbol(artwork?.network)}
                       </span>
                     </div>
                     {artwork.price > 0 && simulationResults && (
@@ -1687,22 +1695,22 @@ const SalePage = () => {
                         <div className="flex justify-between items-center pt-2 border-t">
                           <span className="text-sm text-gray-600">Total Payment:</span>
                           <span className="text-sm font-mono font-semibold text-green-600">
-                            {CurrencyConverter.formatEth(
-                              simulationResults.buyerTotal
+                            {CurrencyConverter.formatCrypto(
+                              simulationResults.buyerTotal, artwork?.network
                             )}
                           </span>
                         </div>
                         <div className="flex justify-between items-center">
                           <span className="text-sm text-gray-600">+ Estimated Gas Fee:</span>
                           <span className="text-sm font-mono text-gray-500">
-                            ~{CurrencyConverter.formatEth(gasEstimate)}
+                            ~{CurrencyConverter.formatCrypto(gasEstimate, artwork?.network)}
                           </span>
                         </div>
                         <div className="flex justify-between items-center pt-2 border-t">
                           <span className="text-sm font-medium text-gray-900">Total Required:</span>
                           <span className="text-sm font-mono font-semibold text-blue-600">
-                            {CurrencyConverter.formatEth(
-                              (simulationResults.buyerTotal) + gasEstimate
+                            {CurrencyConverter.formatCrypto(
+                              (simulationResults.buyerTotal) + gasEstimate, artwork?.network
                             )}
                           </span>
                         </div>

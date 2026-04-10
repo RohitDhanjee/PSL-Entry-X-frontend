@@ -11,7 +11,8 @@ import {
   LogOut, 
   Menu, 
   X, 
-  Users
+  Users,
+  Ticket
 } from 'lucide-react';
 import { BsController } from 'react-icons/bs';
 
@@ -57,6 +58,12 @@ useEffect(() => {
       name: 'Licenses',
       path: '/dashboard/licenses',
       icon: <FileText className="h-5 w-5" />
+    },
+    {
+      name: 'PSL Tickets',
+      path: '/dashboard/psl-tickets',
+      icon: <Ticket className="h-5 w-5" />,
+      badge: 'DEMO'
     },
     {
       name: 'Piracy Alerts',
@@ -144,6 +151,11 @@ useEffect(() => {
                   >
                     {item.icon}
                     <span className="ml-3">{item.name}</span>
+                    {item.badge && (
+                      <span className="ml-auto px-2 py-0.5 text-xs font-medium bg-yellow-500 text-black rounded-full">
+                        {item.badge}
+                      </span>
+                    )}
                   </Link>
                 ))}
               </nav>
@@ -174,6 +186,11 @@ useEffect(() => {
                   >
                     {item.icon}
                     <span className="ml-3">{item.name}</span>
+                    {item.badge && (
+                      <span className="ml-auto px-2 py-0.5 text-xs font-medium bg-yellow-500 text-black rounded-full">
+                        {item.badge}
+                      </span>
+                    )}
                   </Link>
                 ))}
               </nav>

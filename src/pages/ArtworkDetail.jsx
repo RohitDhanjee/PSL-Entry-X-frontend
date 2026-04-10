@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { useParams, Link } from "react-router-dom";
+import { useParams, Link, useNavigate } from "react-router-dom";
 import { useWeb3 } from "../context/Web3Context";
 import { useAuth } from "../context/AuthContext";
 import { artworksAPI, licensesAPI } from "../services/api";
@@ -71,15 +71,17 @@ const formatDateTime = (dateString) => {
 };
 
 const ArtworkDetail = () => {
-  const { tokenId } = useParams();
-  const { account, isCorrectNetwork } = useWeb3();
+  const { artworkId } = useParams();
+  const tokenId = artworkId; // Legacy alias for compatibility
+  const navigate = useNavigate();
+  const { account, isCorrectNetwork, selectedNetwork } = useWeb3();
   const { isAuthenticated, user } = useAuth();
   const [isLoading, setIsLoading] = useState(true);
   const [artwork, setArtwork] = useState(null);
   const [licenses, setLicenses] = useState([]);
   const [activeTab, setActiveTab] = useState("details");
   const [blockchainInfo, setBlockchainInfo] = useState(null);
-  useImageProtection(true, parseInt(tokenId));
+  useImageProtection(true, artworkId);
 
   // ✅ Get user identifier with fallback to JWT token (for better reliability)
   const getUserIdentifierWithFallback = () => {
@@ -116,7 +118,7 @@ const ArtworkDetail = () => {
 
   useEffect(() => {
     const fetchArtworkData = async () => {
-      if (!tokenId) {
+      if (!artworkId) {
         setIsLoading(false);
         return;
       }
@@ -125,8 +127,8 @@ const ArtworkDetail = () => {
       try {
         // ✅ Fetch both artwork and blockchain data
         const [artworkRes, blockchainRes] = await Promise.allSettled([
-          artworksAPI.getByTokenId(tokenId),
-          artworksAPI.getBlockchainInfo(tokenId),
+          artworksAPI.getByTokenId(artworkId),
+          artworksAPI.getBlockchainInfo(artworkId),
         ]);
 
         let artworkData = null;
@@ -153,7 +155,7 @@ const ArtworkDetail = () => {
             try {
               const token = localStorage.getItem("token") || sessionStorage.getItem("token") || "";
               const API_BASE = import.meta.env.VITE_BASE_URL_BACKEND || "http://localhost:8000/api/v1";
-              fetch(`${API_BASE}/drm/usage/view/${artworkData.token_id}`, {
+              fetch(`${API_BASE}/drm/usage/view/${artworkId}`, {
                 method: 'POST',
                 headers: token ? { Authorization: `Bearer ${token}` } : {}
               }).catch(e => console.error("Silent fail on view log:", e));
@@ -201,11 +203,9 @@ const ArtworkDetail = () => {
 
         // Fetch licenses for this artwork
         try {
-          // Ensure tokenId is an integer
-          const tokenIdInt = parseInt(tokenId, 10);
-          console.log(`🔍 Fetching licenses for artwork token_id: ${tokenIdInt} (original: ${tokenId}, type: ${typeof tokenId})`);
+          console.log(`🔍 Fetching licenses for artwork_id: ${artworkId}`);
 
-          const licensesResponse = await licensesAPI.getByArtwork(tokenIdInt);
+          const licensesResponse = await licensesAPI.getByArtwork(artworkId);
           console.log("📋 Raw licenses response:", licensesResponse);
 
           // Handle different response structures
@@ -225,7 +225,7 @@ const ArtworkDetail = () => {
             console.warn("⚠️ Unexpected licenses response structure:", licensesResponse);
           }
 
-          console.log(`✅ Final parsed ${licensesData.length} licenses for artwork ${tokenIdInt}:`, licensesData);
+          console.log(`✅ Final parsed ${licensesData.length} licenses for artwork ${artworkId}:`, licensesData);
           setLicenses(licensesData);
         } catch (licenseError) {
           console.error("❌ Error fetching licenses:", licenseError);
@@ -352,7 +352,7 @@ const ArtworkDetail = () => {
     return (
       <div>
         <div className="text-2xl font-bold text-green-900">
-          {CurrencyConverter.formatEth(price)}
+          {CurrencyConverter.formatCrypto(price, artwork?.network)}
         </div>
         <div className="text-sm text-green-700 mt-1">
           ≈ {CurrencyConverter.formatUsd(usdAmount)}
@@ -371,7 +371,7 @@ const ArtworkDetail = () => {
     }
 
     const usdAmount = CurrencyConverter.ethToUsd(fee);
-    return `${CurrencyConverter.formatEth(fee)} (≈ ${CurrencyConverter.formatUsd(usdAmount)})`;
+    return `${CurrencyConverter.formatCrypto(fee, artwork?.network)} (≈ ${CurrencyConverter.formatUsd(usdAmount)})`;
   };
 
   // Safe function to get licenses array
@@ -404,7 +404,7 @@ const ArtworkDetail = () => {
             Artwork Not Found
           </h2>
           <p className="text-gray-600 mb-6">
-            The artwork with token ID #{tokenId} could not be found.
+            The artwork with ID {artworkId} could not be found.
           </p>
           <Link
             to="/explorer"
@@ -554,8 +554,8 @@ const ArtworkDetail = () => {
             {isAuthenticated && !isOwner && (
               <div className="mt-6 grid grid-cols-2 gap-3">
                 <Link
-                  to={`/license/${artwork.token_id}`}
-                  className="flex items-center justify-center bg-purple-600 hover:bg-purple-700 text-white py-3 px-4 rounded-lg text-center font-medium transition-colors"
+                  to={`/license/${artwork._id || artwork.id}`}
+                  className="w-full flex items-center justify-center bg-purple-600 text-white px-8 py-4 rounded-xl font-bold text-lg hover:bg-purple-700 transition-all transform hover:scale-[1.02] shadow-xl hover:shadow-purple-200"
                 >
                   <FileText className="w-4 h-4 mr-2" />
                   License
@@ -1003,7 +1003,7 @@ const ArtworkDetail = () => {
                     </p>
                     {!isOwner && isAuthenticated && (
                       <Link
-                        to={`/license/${artwork.token_id}`}
+                        to={`/license/${artwork._id || artwork.id}`}
                         className="inline-block mt-4 px-6 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700"
                       >
                         Be the first to license this artwork

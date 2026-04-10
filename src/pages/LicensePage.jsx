@@ -47,7 +47,8 @@ const schema = yup.object({
 });
 
 const LicensePage = () => {
-  const { tokenId } = useParams();
+  const { artworkId } = useParams();
+  const tokenId = artworkId; // Legacy alias for compatibility
   const navigate = useNavigate();
   const { account, isCorrectNetwork, sendTransaction, connectWallet, switchToSepolia } = useWeb3();
   const { isAuthenticated, user } = useAuth();
@@ -90,7 +91,7 @@ const LicensePage = () => {
       setLoading(true);
       try {
         // Fetch artwork
-        const artworkResponse = await artworksAPI.getById(parseInt(tokenId));
+        const artworkResponse = await artworksAPI.getById(artworkId);
         console.log("Artwork API response:", artworkResponse);
 
         if (artworkResponse) {
@@ -160,7 +161,7 @@ const LicensePage = () => {
             try {
               const pricesResponse = await licensesAPI.getPrices(
                 null,
-                parseInt(tokenId)
+                artworkId
               );
               if (pricesResponse.success) {
                 setPriceInfo(pricesResponse);
@@ -367,7 +368,8 @@ const LicensePage = () => {
       const prepToast = toast.loading("Preparing blockchain transaction...");
 
       const licenseResponse = await licensesAPI.purchaseSimple({
-        token_id: parseInt(tokenId),
+        token_id: parseInt(artwork?.token_id || 0),
+        artwork_id: artworkId,
         license_type: data.license_type,
       });
 
@@ -425,7 +427,8 @@ const LicensePage = () => {
         try {
           const confirmResponse = await licensesAPI.confirmPurchase({
             tx_hash: txResponse.hash,
-            token_id: parseInt(tokenId),  // ✅ Add token_id from URL params
+            token_id: parseInt(artwork?.token_id || 0),  // ✅ Keep for fallback
+            artwork_id: artworkId, // ✅ Use artworkId
             license_type: data.license_type  // ✅ Add license_type from form
           });
 
@@ -465,7 +468,7 @@ const LicensePage = () => {
       } else if (err.code === -32603) {
         setError("Transaction failed. Please check your gas settings and try again.");
       } else if (err.message?.includes("insufficient funds")) {
-        setError("Insufficient funds. Please add ETH to your wallet.");
+        setError(`Insufficient funds. Please add ${CurrencyConverter.getSymbol(artwork?.network)} to your wallet.`);
       } else if (err.message?.includes("user rejected") || err.message?.includes("denied")) {
         setError("Transaction rejected by user in MetaMask.");
       } else if (err.message?.includes("demo mode")) {
@@ -500,7 +503,7 @@ const LicensePage = () => {
       const usdAmount = CurrencyConverter.ethToUsd(amount);
       return CurrencyConverter.formatUsd(usdAmount);
     }
-    return CurrencyConverter.formatEth(amount);
+    return CurrencyConverter.formatCrypto(amount, artwork?.network);
   };
 
   const getLicenseTypeInfo = (type) => {
@@ -634,7 +637,9 @@ const LicensePage = () => {
           <h1 className="text-3xl font-bold text-gray-900 mb-2">
             Purchase License
           </h1>
-          <p className="text-lg text-gray-600">Artwork #{tokenId}</p>
+          <p className="text-lg text-gray-600">
+            {artwork?.title || `Artwork #${tokenId}`}
+          </p>
         </div>
         <Link
           to={`/explorer`}
