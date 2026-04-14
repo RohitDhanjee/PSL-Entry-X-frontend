@@ -70,6 +70,32 @@ const formatDateTime = (dateString) => {
   }
 };
 
+const getExplorerForNetwork = (network) => {
+  const normalized = (network || "").toLowerCase();
+
+  if (normalized === "algorand") {
+    return {
+      name: "Pera Explorer",
+      addressUrl: (address) => `https://testnet.explorer.perawallet.app/address/${address}`,
+      txUrl: (txHash) => `https://testnet.explorer.perawallet.app/tx/${txHash}`,
+    };
+  }
+
+  if (normalized === "wirefluid") {
+    return {
+      name: "WireFluid Scan",
+      addressUrl: (address) => `https://wirefluidscan.com/address/${address}`,
+      txUrl: (txHash) => `https://wirefluidscan.com/tx/${txHash}`,
+    };
+  }
+
+  return {
+    name: "Etherscan",
+    addressUrl: (address) => `https://sepolia.etherscan.io/address/${address}`,
+    txUrl: (txHash) => `https://sepolia.etherscan.io/tx/${txHash}`,
+  };
+};
+
 const ArtworkDetail = () => {
   const { artworkId } = useParams();
   const tokenId = artworkId; // Legacy alias for compatibility
@@ -257,10 +283,13 @@ const ArtworkDetail = () => {
     return `${address.substring(0, 8)}...${address.substring(address.length - 6)}`;
   };
 
+  const explorerNetwork = (artwork?.network || blockchainInfo?.network || selectedNetwork || "sepolia").toLowerCase();
+  const explorer = getExplorerForNetwork(explorerNetwork);
+
   // ✅ Check if current user is owner (supports both crypto and PayPal users)
   // ✅ For crypto artworks: check owner_address
   // ✅ For PayPal artworks: check owner_id (NOT creator_id - after purchase, owner_id is updated)
-  const isOwner = artwork && (() => {
+  const isOwner = isAuthenticated && artwork && (() => {
     if (!userIdentifier && !account) {
       return false; // No user identifier available
     }
@@ -337,6 +366,16 @@ const ArtworkDetail = () => {
     return result;
   })();
 
+  const isTicket = artwork?.is_psl_ticket === true;
+  const itemLabel = isTicket ? "Ticket" : "Artwork";
+  const itemLabelLower = isTicket ? "ticket" : "artwork";
+
+  useEffect(() => {
+    if (isTicket && activeTab === "licenses") {
+      setActiveTab("details");
+    }
+  }, [isTicket, activeTab]);
+
   // Format price display based on user type
   const formatPrice = (price) => {
     if (!price && price !== 0) return 'Not set';
@@ -401,10 +440,10 @@ const ArtworkDetail = () => {
         <div className="text-center bg-red-50 border border-red-200 rounded-lg p-8">
           <XCircle className="w-16 h-16 text-red-400 mx-auto mb-4" />
           <h2 className="text-2xl font-bold text-gray-900 mb-4">
-            Artwork Not Found
+            Item Not Found
           </h2>
           <p className="text-gray-600 mb-6">
-            The artwork with ID {artworkId} could not be found.
+            The item with ID {artworkId} could not be found.
           </p>
           <Link
             to="/explorer"
@@ -427,7 +466,7 @@ const ArtworkDetail = () => {
           className="inline-flex items-center text-purple-600 hover:text-purple-800 font-medium"
         >
           <ArrowLeft className="w-5 h-5 mr-2" />
-          Back to Artwork Explorer
+          Back to Explorer
         </Link>
       </div>
 
@@ -437,10 +476,10 @@ const ArtworkDetail = () => {
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div>
               <h1 className="text-3xl font-bold text-gray-900">
-                {artwork.title || `Artwork #${artwork.token_id}`}
+                {artwork.title || `${itemLabel} #${artwork.token_id}`}
               </h1>
               <p className="text-gray-600 mt-2">
-                Token ID: #{artwork.token_id}
+                {isTicket ? "Ticket ID" : "Token ID"}: #{artwork.token_id}
               </p>
               {/* ✅ Registration Method Badge */}
               {artwork.payment_method && (
@@ -471,11 +510,11 @@ const ArtworkDetail = () => {
                     : "bg-gray-100 text-gray-800"
                   }`}
               >
-                {artwork.is_licensed ? "Licensed" : "Available for Licensing"}
+                {artwork.is_licensed ? "Licensed" : isTicket ? "Available for Purchase" : "Available for Licensing"}
               </span>
               {isOwner && (
                 <span className="px-3 py-1 bg-blue-100 text-blue-800 rounded-full text-sm font-medium">
-                  Your Artwork
+                  Your {itemLabel}
                 </span>
               )}
               {artwork.payment_method && (
@@ -508,8 +547,9 @@ const ArtworkDetail = () => {
               {(() => {
                 const baseUrl = import.meta.env.VITE_BASE_URL_BACKEND || '';
                 const cleanBaseUrl = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
-                const imageUrl = artwork.token_id
-                  ? `${cleanBaseUrl}/drm/image/${artwork.token_id}`
+                const artworkIdForImage = artwork._id || artwork.id || artwork.token_id;
+                const imageUrl = artworkIdForImage
+                  ? `${cleanBaseUrl}/artwork/${artworkIdForImage}/image`
                   : null;
 
                 return imageUrl ? (
@@ -525,7 +565,7 @@ const ArtworkDetail = () => {
                     {/* Protected Canvas Image */}
                     <ProtectedImage
                       imageUrl={imageUrl}
-                      alt={artwork.title || `Artwork ${artwork.token_id}`}
+                      alt={artwork.title || `${itemLabel} ${artwork.token_id}`}
                       className="w-full h-full"
                       aspectRatio="square"
                       showToast={true}
@@ -552,14 +592,16 @@ const ArtworkDetail = () => {
 
             {/* Action Buttons */}
             {isAuthenticated && !isOwner && (
-              <div className="mt-6 grid grid-cols-2 gap-3">
-                <Link
-                  to={`/license/${artwork._id || artwork.id}`}
-                  className="w-full flex items-center justify-center bg-purple-600 text-white px-8 py-4 rounded-xl font-bold text-lg hover:bg-purple-700 transition-all transform hover:scale-[1.02] shadow-xl hover:shadow-purple-200"
-                >
-                  <FileText className="w-4 h-4 mr-2" />
-                  License
-                </Link>
+              <div className={`mt-6 grid ${isTicket ? "grid-cols-1" : "grid-cols-2"} gap-3`}>
+                {!isTicket && (
+                  <Link
+                    to={`/license/${artwork._id || artwork.id}`}
+                    className="w-full flex items-center justify-center bg-purple-600 text-white px-8 py-4 rounded-xl font-bold text-lg hover:bg-purple-700 transition-all transform hover:scale-[1.02] shadow-xl hover:shadow-purple-200"
+                  >
+                    <FileText className="w-4 h-4 mr-2" />
+                    License
+                  </Link>
+                )}
                 <Link
                   to={`/sale/${artwork.token_id}`}
                   className="flex items-center justify-center bg-blue-600 hover:bg-blue-700 text-white py-3 px-4 rounded-lg text-center font-medium transition-colors"
@@ -569,8 +611,8 @@ const ArtworkDetail = () => {
                 </Link>
               </div>
             )}
-            {/* Download Button — only shown to licensed users / owner */}
-            {isAuthenticated && (
+            {/* Download Button — hidden for tickets */}
+            {isAuthenticated && !isTicket && (
               <div className="mt-3">
                 <button
                   onClick={async () => {
@@ -581,8 +623,9 @@ const ArtworkDetail = () => {
                         return;
                       }
                       // Step 1: Get download token
+                      const artworkIdForDownload = artwork._id || artwork.id || artwork.token_id;
                       const tokenRes = await axios.post(
-                        `${API_BASE}/drm/download/${artwork.token_id}/token`,
+                        `${API_BASE}/drm/download/${artworkIdForDownload}/token`,
                         {},
                         { headers: { Authorization: `Bearer ${token}` } }
                       );
@@ -593,7 +636,7 @@ const ArtworkDetail = () => {
                       }
 
                       // Step 2: Trigger download using signed token
-                      const downloadUrl = `${API_BASE}/drm/download/${artwork.token_id}?token=${encodeURIComponent(data.download_token)}`;
+                      const downloadUrl = `${API_BASE}/drm/download/${artworkIdForDownload}?token=${encodeURIComponent(data.download_token)}`;
                       const a = document.createElement('a');
                       a.href = downloadUrl;
                       a.download = `${artwork.title || 'artwork'}.jpg`;
@@ -612,7 +655,7 @@ const ArtworkDetail = () => {
                   }}
                   className="w-full flex items-center justify-center bg-green-600 hover:bg-green-700 text-white py-3 px-4 rounded-lg font-medium transition-colors"
                 >
-                  ⬇️ Download Artwork
+                  ⬇️ Download {itemLabel}
                 </button>
               </div>
             )}
@@ -622,7 +665,7 @@ const ArtworkDetail = () => {
                   <div className="flex items-center">
                     <CheckCircle className="w-5 h-5 text-blue-600 mr-2" />
                     <p className="text-blue-800 font-medium">
-                      This is your artwork. You cannot purchase your own artwork.
+                      This is your {itemLabelLower}. You cannot purchase your own {itemLabelLower}.
                     </p>
                   </div>
                 </div>
@@ -643,15 +686,17 @@ const ArtworkDetail = () => {
               >
                 Details
               </button>
-              <button
-                className={`py-3 px-6 font-medium text-sm border-b-2 transition-colors ${activeTab === "licenses"
-                    ? "border-purple-600 text-purple-600"
-                    : "border-transparent text-gray-500 hover:text-gray-700"
-                  }`}
-                onClick={() => setActiveTab("licenses")}
-              >
-                Licenses ({licensesArray.length})
-              </button>
+              {!isTicket && (
+                <button
+                  className={`py-3 px-6 font-medium text-sm border-b-2 transition-colors ${activeTab === "licenses"
+                      ? "border-purple-600 text-purple-600"
+                      : "border-transparent text-gray-500 hover:text-gray-700"
+                    }`}
+                  onClick={() => setActiveTab("licenses")}
+                >
+                  Licenses ({licensesArray.length})
+                </button>
+              )}
             </div>
 
             {/* Details Tab */}
@@ -670,7 +715,7 @@ const ArtworkDetail = () => {
                   <div>
                     <h3 className="text-lg font-semibold text-gray-900 mb-3 flex items-center">
                       <DollarSign className="w-5 h-5 mr-2 text-green-600" />
-                      Artwork Price
+                      {itemLabel} Price
                     </h3>
                     <div className="bg-green-50 rounded-lg p-4">
                       {formatPrice(artwork.price)}
@@ -679,30 +724,32 @@ const ArtworkDetail = () => {
                 )}
 
                 {/* Available Licenses */}
-                <div>
-                  <h3 className="text-lg font-semibold text-gray-900 mb-3 flex items-center">
-                    <Shield className="w-5 h-5 mr-2 text-blue-600" />
-                    Available Licenses
-                  </h3>
-                  <div className="bg-blue-50 rounded-lg p-4">
-                    <div className="flex flex-wrap gap-2">
-                      {artwork.available_license_types?.map((type) => (
-                        <span key={type} className="px-2 py-1 bg-white border border-blue-200 rounded text-xs text-blue-800 font-medium">
-                          {type.replace(/_/g, ' ')}
-                        </span>
-                      )) || <span className="text-gray-500 text-sm">All standard licenses available</span>}
-                    </div>
-                    
-                    {artwork.responsible_use_addon?.enabled && (
-                      <div className="mt-4 p-2 bg-blue-100 border border-blue-200 rounded-lg flex items-center">
-                        <CheckCircle className="w-4 h-4 text-blue-600 mr-2" />
-                        <span className="text-sm font-semibold text-blue-800">
-                          Responsible Use Add-on Available
-                        </span>
+                {!isTicket && (
+                  <div>
+                    <h3 className="text-lg font-semibold text-gray-900 mb-3 flex items-center">
+                      <Shield className="w-5 h-5 mr-2 text-blue-600" />
+                      Available Licenses
+                    </h3>
+                    <div className="bg-blue-50 rounded-lg p-4">
+                      <div className="flex flex-wrap gap-2">
+                        {artwork.available_license_types?.map((type) => (
+                          <span key={type} className="px-2 py-1 bg-white border border-blue-200 rounded text-xs text-blue-800 font-medium">
+                            {type.replace(/_/g, ' ')}
+                          </span>
+                        )) || <span className="text-gray-500 text-sm">All standard licenses available</span>}
                       </div>
-                    )}
+                      
+                      {artwork.responsible_use_addon?.enabled && (
+                        <div className="mt-4 p-2 bg-blue-100 border border-blue-200 rounded-lg flex items-center">
+                          <CheckCircle className="w-4 h-4 text-blue-600 mr-2" />
+                          <span className="text-sm font-semibold text-blue-800">
+                            Responsible Use Add-on Available
+                          </span>
+                        </div>
+                      )}
+                    </div>
                   </div>
-                </div>
+                )}
 
                 {/* Creator Info */}
                 <div>
@@ -758,12 +805,12 @@ const ArtworkDetail = () => {
                         </p>
                         {artwork.creator_address && (
                           <a
-                            href={`https://sepolia.etherscan.io/address/${artwork.creator_address}`}
+                            href={explorer.addressUrl(artwork.creator_address)}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="inline-flex items-center text-sm text-purple-600 hover:text-purple-800 mt-2"
                           >
-                            View on Etherscan{" "}
+                            View on {explorer.name}{" "}
                             <ExternalLink className="w-4 h-4 ml-1" />
                           </a>
                         )}
@@ -804,7 +851,7 @@ const ArtworkDetail = () => {
                         )}
                         {isOwner && (
                           <p className="text-sm text-blue-600 font-medium mt-2">
-                            This is your artwork
+                            This is your {itemLabelLower}
                           </p>
                         )}
                       </>
@@ -843,17 +890,17 @@ const ArtworkDetail = () => {
                         </p>
                         {isOwner && (
                           <p className="text-sm text-blue-600 font-medium mt-2">
-                            This is your artwork
+                            This is your {itemLabelLower}
                           </p>
                         )}
                         {artwork.owner_address && (
                           <a
-                            href={`https://sepolia.etherscan.io/address/${artwork.owner_address}`}
+                            href={explorer.addressUrl(artwork.owner_address)}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="inline-flex items-center text-sm text-purple-600 hover:text-purple-800 mt-2"
                           >
-                            View on Etherscan{" "}
+                            View on {explorer.name}{" "}
                             <ExternalLink className="w-4 h-4 ml-1" />
                           </a>
                         )}
@@ -863,32 +910,34 @@ const ArtworkDetail = () => {
                 </div>
 
                 {/* Royalty Information */}
-                <div>
-                  <h3 className="text-lg font-semibold text-gray-900 mb-3 flex items-center">
-                    <DollarSign className="w-5 h-5 mr-2 text-green-600" />
-                    Royalty Information
-                  </h3>
-                  <div className="bg-green-50 rounded-lg p-4">
-                    <div className="flex justify-between items-center">
-                      <span className="text-sm text-green-800">
-                        Royalty Percentage
-                      </span>
-                      <span className="text-lg font-bold text-green-900">
-                        {artwork.royalty_percentage
-                          ? (artwork.royalty_percentage / 100).toFixed(2)
-                          : 0}
-                        %
-                      </span>
+                {!isTicket && (
+                  <div>
+                    <h3 className="text-lg font-semibold text-gray-900 mb-3 flex items-center">
+                      <DollarSign className="w-5 h-5 mr-2 text-green-600" />
+                      Royalty Information
+                    </h3>
+                    <div className="bg-green-50 rounded-lg p-4">
+                      <div className="flex justify-between items-center">
+                        <span className="text-sm text-green-800">
+                          Royalty Percentage
+                        </span>
+                        <span className="text-lg font-bold text-green-900">
+                          {artwork.royalty_percentage
+                            ? (artwork.royalty_percentage / 100).toFixed(2)
+                            : 0}
+                          %
+                        </span>
+                      </div>
+                      <p className="text-sm text-green-700 mt-2">
+                        The creator receives this percentage from every secondary
+                        sale.
+                      </p>
                     </div>
-                    <p className="text-sm text-green-700 mt-2">
-                      The creator receives this percentage from every secondary
-                      sale.
-                    </p>
                   </div>
-                </div>
+                )}
 
                 {/* Categories */}
-                {(artwork.medium_category || artwork.style_category || artwork.subject_category) && (
+                {!isTicket && (artwork.medium_category || artwork.style_category || artwork.subject_category) && (
                   <div>
                     <h3 className="text-lg font-semibold text-gray-900 mb-3 flex items-center">
                       <Palette className="w-5 h-5 mr-2 text-purple-600" />
@@ -993,7 +1042,7 @@ const ArtworkDetail = () => {
             )}
 
             {/* Licenses Tab */}
-            {activeTab === "licenses" && (
+            {!isTicket && activeTab === "licenses" && (
               <div>
                 {licensesArray.length === 0 ? (
                   <div className="text-center py-8 bg-gray-50 rounded-lg">
@@ -1088,12 +1137,12 @@ const ArtworkDetail = () => {
                           </div>
                           {license.transaction_hash && (
                             <a
-                              href={`https://sepolia.etherscan.io/tx/${license.transaction_hash}`}
+                              href={getExplorerForNetwork((license.network || artwork?.network || selectedNetwork || "sepolia").toLowerCase()).txUrl(license.transaction_hash)}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="inline-flex items-center text-sm text-purple-600 hover:text-purple-800"
                             >
-                              View Transaction{" "}
+                              View Transaction on {getExplorerForNetwork((license.network || artwork?.network || selectedNetwork || "sepolia").toLowerCase()).name}{" "}
                               <ExternalLink className="w-4 h-4 ml-1" />
                             </a>
                           )}

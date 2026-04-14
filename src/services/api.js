@@ -640,9 +640,9 @@ export const artworksAPI = {
     }
   },
 
-  delist: async (tokenId) => {
+  delist: async (artworkId) => {
     try {
-      const response = await api.post(`/artwork/${tokenId}/delist`);
+      const response = await api.post(`/artwork/${artworkId}/delist`);
       return response.data;
     } catch (error) {
       handleApiError(error, "Delist artwork");
@@ -650,9 +650,9 @@ export const artworksAPI = {
     }
   },
 
-  listForSale: async (tokenId, price) => {
+  listForSale: async (artworkId, price) => {
     try {
-      const response = await api.post(`/artwork/${tokenId}/list-for-sale`, {
+      const response = await api.post(`/artwork/${artworkId}/list-for-sale`, {
         price: price
       });
       return response.data;
@@ -722,7 +722,13 @@ export const artworksAPI = {
 
   confirmRegistration: async (data) => {
     try {
-      const response = await api.post("/artwork/confirm-registration", data, {
+      const safeData = JSON.parse(
+        JSON.stringify(data, (_, value) =>
+          typeof value === "bigint" ? value.toString() : value
+        )
+      );
+
+      const response = await api.post("/artwork/confirm-registration", safeData, {
         timeout: 60000, // 1 minute for confirmation
       });
       return response.data;
@@ -957,7 +963,7 @@ export const artworksAPI = {
         buyer_address: data.buyer_address,
         seller_address: data.seller_address,
         sale_price_wei: data.sale_price_wei,
-        sale_price_eth: data.sale_price,
+        sale_price_eth: data.sale_price_eth ?? data.sale_price,
         payment_method: data.payment_method || "crypto",
       };
 
@@ -1331,11 +1337,11 @@ export const licensesAPI = {
   purchaseSimple: async (data) => {
     try {
       const formData = new FormData();
-      if (data.artwork_id) {
-          formData.append("artwork_id", data.artwork_id);
+      if (data.artwork_id || data.artworkId) {
+          formData.append("artwork_id", data.artwork_id || data.artworkId);
       }
-      if (data.token_id) {
-          formData.append("token_id", data.token_id.toString());
+      if (data.token_id || data.tokenId) {
+          formData.append("token_id", (data.token_id || data.tokenId).toString());
       }
       formData.append("license_type", data.license_type);
 
@@ -1359,11 +1365,11 @@ export const licensesAPI = {
   purchasePaypal: async (data) => {
     try {
       const formData = new FormData();
-      if (data.artwork_id) {
-          formData.append("artwork_id", data.artwork_id);
+      if (data.artwork_id || data.artworkId) {
+          formData.append("artwork_id", data.artwork_id || data.artworkId);
       }
-      if (data.token_id) {
-          formData.append("token_id", data.token_id.toString());
+      if (data.token_id || data.tokenId) {
+          formData.append("token_id", (data.token_id || data.tokenId).toString());
       }
       formData.append("license_type", data.license_type);
 
@@ -1428,6 +1434,9 @@ export const licensesAPI = {
       if (artworkPrice) params.artwork_price = artworkPrice;
       if (artworkId) {
         params.artwork_id = artworkId;
+      } else if (artworkPrice === null && !artworkId) {
+         // Fallback if only one arg provided which might be the ID
+         params.artwork_id = artworkPrice; 
       }
       
       const response = await api.get("/license/prices", { params });
@@ -1963,6 +1972,13 @@ export const pslAPI = {
   checkRevealStatus: (ticketId) =>
     api.get(`/psl/reveal-status/${ticketId}`)
       .catch((error) => handleApiError(error, "Check reveal status")),
+
+  /**
+   * Sync on-chain ticket transfer with backend
+   */
+  transferTicketSync: (ticketId, data) =>
+    api.post(`/psl/tickets/${ticketId}/transfer-sync`, data)
+      .catch((error) => handleApiError(error, "Sync ticket transfer")),
 };
 
 // Health check utility

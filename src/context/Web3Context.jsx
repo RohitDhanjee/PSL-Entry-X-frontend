@@ -2,6 +2,8 @@ import React, { createContext, useContext, useState, useEffect } from "react";
 import { ethers } from "ethers";
 import Web3 from "web3";
 import toast from "react-hot-toast";
+import { PeraWalletConnect } from "@perawallet/connect";
+import * as algosdk from "algosdk";
 
 const Web3Context = createContext();
 
@@ -55,6 +57,24 @@ const NETWORK_CONFIGS = {
     icon: "⚡",
     contractAddress: "0x14bFef74617fe9f3f6a2D53be75448f37e03dE10",
   },
+  algorand: {
+    type: "algorand",
+    chainId: "416002", // Algorand Testnet
+    chainName: "Algorand Testnet",
+    nativeCurrency: {
+      name: "ALGO",
+      symbol: "ALGO",
+      decimals: 6,
+    },
+    rpcUrls: ["https://testnet-api.algonode.cloud"],
+    indexerUrls: ["https://testnet-idx.algonode.cloud"],
+    blockExplorerUrls: ["https://testnet.explorer.perawallet.app"],
+    faucetUrl: "https://bank.testnet.algorand.network/",
+    label: "Algorand Testnet",
+    shortLabel: "Algorand",
+    icon: "🅰️",
+    appId: 0, // Will be updated from config
+  },
 };
 
 export { NETWORK_CONFIGS };
@@ -71,16 +91,401 @@ export const Web3Provider = ({ children }) => {
   const [selectedNetwork, setSelectedNetwork] = useState(() => {
     return localStorage.getItem("selectedNetwork") || "wirefluid";
   });
+  
+  // Algorand state
+  const [peraWallet, setPeraWallet] = useState(null);
+  const [algorandAccount, setAlgorandAccount] = useState(null);
+  const [algodClient, setAlgodClient] = useState(null);
+  const [activeAlgorandWallet, setActiveAlgorandWallet] = useState(() => {
+    const savedWallet = localStorage.getItem("activeAlgorandWallet");
+    if (savedWallet === "kibisis") return "pera";
+    return savedWallet || "pera";
+  });
+
+  const normalizeAlgorandAddress = (accountLike) => {
+    if (!accountLike) return "";
+    if (typeof accountLike === "string") return accountLike.trim();
+    if (Array.isArray(accountLike)) return normalizeAlgorandAddress(accountLike[0]);
+    if (typeof accountLike === "object") {
+      if (typeof accountLike.address === "string") return accountLike.address.trim();
+      if (typeof accountLike.addr === "string") return accountLike.addr.trim();
+    }
+    return String(accountLike).trim();
+  };
+
+  const ensureValidAlgorandAddress = (address, contextLabel = "address") => {
+    if (!address) {
+      throw new Error(`Missing Algorand ${contextLabel}`);
+    }
+
+    try {
+      algosdk.decodeAddress(address);
+      return address;
+    } catch (error) {
+      throw new Error(`Invalid Algorand ${contextLabel}: ${error.message}`);
+    }
+  };
+
+  const KIBISIS_TESTNET_CHAIN_CANDIDATES = [
+    "algorand:testnet",
+    "testnet",
+    "algorand_testnet",
+    "algorand:416002",
+    "416002",
+    "algorand",
+  ];
+
+  const enableKibisisWithPreferredChains = async (
+    chainCandidates = KIBISIS_TESTNET_CHAIN_CANDIDATES
+  ) => {
+    if (typeof window === "undefined" || typeof window.algorand === "undefined") {
+      throw new Error("Kibisis provider is not available");
+    }
+
+    let lastError = null;
+
+    for (const chainValue of chainCandidates) {
+      try {
+        const result = await window.algorand.enable({ chain: chainValue });
+        if (result?.accounts?.length) {
+          return { result, chainValue };
+        }
+      } catch (error) {
+        lastError = error;
+        console.warn(`[Kibisis] enable failed for chain ${chainValue}:`, error?.message || error);
+      }
+    }
+
+    throw lastError || new Error("Kibisis did not return accounts for any supported chain");
+  };
+
+  const hasKibisisSigner = () => {
+    if (typeof window === "undefined" || typeof window.algorand === "undefined") {
+      return false;
+    }
+
+    return (
+      typeof window.algorand.signTransactions === "function" ||
+      typeof window.algorand.signTxns === "function"
+    );
+  };
+
+  const uint8ArrayToBase64 = (value) => {
+    let binary = "";
+    const chunkSize = 0x8000;
+
+    for (let i = 0; i < value.length; i += chunkSize) {
+      const chunk = value.subarray(i, i + chunkSize);
+      binary += String.fromCharCode.apply(null, chunk);
+    }
+
+    return btoa(binary);
+  };
+
+  const base64ToUint8Array = (value) => {
+    const binary = atob(value);
+    const bytes = new Uint8Array(binary.length);
+
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+
+    return bytes;
+  };
+
+  const normalizeSignedTransactionBlob = (candidate) => {
+    if (!candidate) return null;
+
+    if (candidate instanceof Uint8Array) {
+      return candidate;
+    }
+
+    if (ArrayBuffer.isView(candidate)) {
+      return new Uint8Array(candidate.buffer, candidate.byteOffset, candidate.byteLength);
+    }
+
+    if (candidate instanceof ArrayBuffer) {
+      return new Uint8Array(candidate);
+    }
+
+    if (typeof candidate === "string") {
+      try {
+        return base64ToUint8Array(candidate);
+      } catch {
+        return null;
+      }
+    }
+
+    if (typeof candidate === "object") {
+      const objectKeys = [
+        "blob",
+        "signedTxn",
+        "signedTx",
+        "txn",
+        "tx",
+      ];
+
+      for (const key of objectKeys) {
+        if (candidate[key]) {
+          const normalized = normalizeSignedTransactionBlob(candidate[key]);
+          if (normalized) return normalized;
+        }
+      }
+    }
+
+    return null;
+  };
+
+  const normalizeSignedTransactions = (response) => {
+    if (!response) {
+      throw new Error("Wallet returned an empty signing response");
+    }
+
+    if (Array.isArray(response)) {
+      const normalized = response
+        .map(normalizeSignedTransactionBlob)
+        .filter(Boolean);
+
+      if (normalized.length > 0) return normalized;
+    }
+
+    if (typeof response === "object") {
+      const arrayKeys = [
+        "signedTxns",
+        "signedTransactions",
+        "transactions",
+        "txns",
+        "stxns",
+      ];
+
+      for (const key of arrayKeys) {
+        if (Array.isArray(response[key])) {
+          const normalized = response[key]
+            .map(normalizeSignedTransactionBlob)
+            .filter(Boolean);
+
+          if (normalized.length > 0) return normalized;
+        }
+      }
+    }
+
+    const single = normalizeSignedTransactionBlob(response);
+    if (single) return [single];
+
+    throw new Error("Wallet response did not include signed transaction blobs");
+  };
+
+  const signWithKibisis = async (txns, signerAddr) => {
+    if (typeof window === "undefined" || typeof window.algorand === "undefined") {
+      throw new Error("Kibisis provider is not available");
+    }
+
+    const getAuthorizedSigner = async () => {
+      const { result, chainValue } = await enableKibisisWithPreferredChains();
+      const accounts = (result?.accounts || [])
+        .map(normalizeAlgorandAddress)
+        .filter(Boolean);
+
+      if (!accounts.length) {
+        throw new Error("Kibisis did not return any authorized accounts");
+      }
+
+      const preferredSigner = normalizeAlgorandAddress(signerAddr);
+      const resolvedSigner = accounts.includes(preferredSigner)
+        ? preferredSigner
+        : accounts[0];
+
+      if (resolvedSigner !== preferredSigner) {
+        console.warn(
+          `[Kibisis] signer ${preferredSigner} is not authorized, using ${resolvedSigner} from authorized accounts`
+        );
+      }
+
+      console.log(`[Kibisis] signing authorization chain: ${chainValue}`);
+      return resolvedSigner;
+    };
+
+    const methods = [
+      { name: "signTxns", fn: window.algorand.signTxns },
+      { name: "signTransactions", fn: window.algorand.signTransactions },
+    ].filter((method) => typeof method.fn === "function");
+
+    if (!methods.length) {
+      throw new Error("Kibisis does not expose signTxns/signTransactions");
+    }
+
+    let lastError = null;
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const effectiveSigner = await getAuthorizedSigner();
+      const rawBytesPayload = txns.map((txn) => txn.toByte());
+      const arcPayload = txns.map((txn) => ({
+        txn: uint8ArrayToBase64(txn.toByte()),
+        signers: [effectiveSigner],
+      }));
+
+      // Prioritize payloads Kibisis accepts to reduce noisy decode failures.
+      const payloadVariants = [
+        { label: "arc-object-wrapper-txns", args: [{ txns: arcPayload }] },
+        { label: "arc-object-wrapper-transactions", args: [{ transactions: arcPayload }] },
+        { label: "arc-payload", args: [arcPayload] },
+        { label: "raw-bytes", args: [rawBytesPayload] },
+      ];
+
+      for (const method of methods) {
+        for (const variant of payloadVariants) {
+          try {
+            const response = await method.fn.call(window.algorand, ...variant.args);
+            const normalized = normalizeSignedTransactions(response);
+
+            if (normalized.length >= txns.length) {
+              return normalized.slice(0, txns.length);
+            }
+
+            if (normalized.length > 0) {
+              return normalized;
+            }
+          } catch (error) {
+            lastError = error;
+            const errorMessage = error?.message || "";
+
+            if (errorMessage.includes("provider does not support network with genesis hashes")) {
+              throw new Error(
+                `Kibisis is connected to a network that does not match this transaction genesis. Reconnect Kibisis to Algorand Testnet and retry. Original error: ${errorMessage}`
+              );
+            }
+
+            if (
+              errorMessage.includes("has not been authorized") ||
+              error?.name === "UnauthorizedSignerError"
+            ) {
+              console.warn("[Kibisis] app authorization required, refreshing authorization...");
+              // Retry once after re-running enable handshake.
+              if (attempt === 0) {
+                break;
+              }
+            }
+
+            console.warn(
+              `[Kibisis] ${method.name} failed with ${variant.label}:`,
+              error?.message || error
+            );
+          }
+        }
+
+        if (
+          lastError?.message?.includes("has not been authorized") ||
+          lastError?.name === "UnauthorizedSignerError"
+        ) {
+          break;
+        }
+      }
+
+      if (
+        !(lastError?.message?.includes("has not been authorized") || lastError?.name === "UnauthorizedSignerError")
+      ) {
+        break;
+      }
+    }
+
+    const lastMessage = lastError?.message || "Unknown error";
+    if (lastMessage.includes("provider does not support network with genesis hashes")) {
+      throw new Error(
+        `Kibisis is connected to a network that does not match this transaction genesis. Reconnect Kibisis to Algorand Testnet and retry. Original error: ${lastMessage}`
+      );
+    }
+
+    if (lastMessage.includes("has not been authorized")) {
+      throw new Error(
+        `Kibisis has not authorized this app for signing yet. Open Kibisis, approve this dApp, then retry. Original error: ${lastMessage}`
+      );
+    }
+
+    throw new Error(`Kibisis signing failed across all compatible formats: ${lastMessage}`);
+  };
+
+  const resolveAlgorandSignerWallet = () => {
+    const hasPeraSigner = !!peraWallet && typeof peraWallet.signTransaction === "function";
+    const hasKibisisWalletSigner = hasKibisisSigner();
+    const preferredWallet = (activeAlgorandWallet || "").toLowerCase();
+
+    if (preferredWallet === "kibisis" && hasKibisisWalletSigner) {
+      return { wallet: "kibisis" };
+    }
+
+    if (hasPeraSigner) {
+      return { wallet: "pera" };
+    }
+
+    if (hasKibisisWalletSigner) {
+      return { wallet: "kibisis" };
+    }
+
+    throw new Error("No Algorand signer is available. Please reconnect Pera or Kibisis wallet.");
+  };
+
+  const extractAlgorandTxId = (sendResult) => {
+    const txId =
+      sendResult?.txId ||
+      sendResult?.txid ||
+      sendResult?.["tx-id"] ||
+      sendResult?.transactionId;
+
+    if (!txId || typeof txId !== "string") {
+      throw new Error(
+        `Algorand node did not return a valid transaction id. Response: ${JSON.stringify(sendResult)}`
+      );
+    }
+
+    return txId;
+  };
 
   // Get current network config based on selection
   const currentNetworkConfig = NETWORK_CONFIGS[selectedNetwork];
   const EXPECTED_CHAIN_ID = currentNetworkConfig.chainId;
   const EXPECTED_CHAIN_ID_DECIMAL = currentNetworkConfig.chainIdDecimal;
 
-  // Persist network selection
+  // Persist network selection and active wallet
   useEffect(() => {
     localStorage.setItem("selectedNetwork", selectedNetwork);
-  }, [selectedNetwork]);
+    if (activeAlgorandWallet) {
+      localStorage.setItem("activeAlgorandWallet", activeAlgorandWallet);
+    } else {
+      localStorage.removeItem("activeAlgorandWallet");
+    }
+    
+    // Initialize Algorand client if needed
+    if (selectedNetwork === "algorand") {
+      const client = new algosdk.Algodv2("", "https://testnet-api.algonode.cloud", "");
+      setAlgodClient(client);
+    }
+  }, [selectedNetwork, activeAlgorandWallet]);
+
+  // Handle Algorand Wallet persistence (Pera only)
+  useEffect(() => {
+    const pera = new PeraWalletConnect();
+    setPeraWallet(pera);
+
+    pera.reconnectSession().then((accounts) => {
+      if (accounts.length) {
+        const address = normalizeAlgorandAddress(accounts[0]);
+        if (address) {
+          setAlgorandAccount(address);
+          setConnected(true);
+          setAccount(address);
+          setActiveAlgorandWallet("pera");
+          setSelectedNetwork("algorand");
+        }
+      }
+
+      pera.on("Disconnect", () => {
+        setAlgorandAccount(null);
+        setAccount(null);
+        setConnected(false);
+        setActiveAlgorandWallet(null);
+      });
+    }).catch((e) => console.log("Pera reconnect error:", e));
+  }, [activeAlgorandWallet]);
 
   // Initialize providers with better error handling
   const initializeProviders = () => {
@@ -168,8 +573,440 @@ export const Web3Provider = ({ children }) => {
   };
 
   // ==============================
+  // Algorand Helpers (Pera & Kibisis)
+  // ==============================
+  
+  /**
+   * Connect to Kibisis Browser Extension
+   */
+  const connectKibisis = async () => {
+    if (typeof window.algorand === 'undefined') {
+      toast.error("Kibisis Wallet not found. Please install the extension.");
+      window.open("https://kibisis.org/", "_blank");
+      return null;
+    }
+
+    try {
+      const { result, chainValue } = await enableKibisisWithPreferredChains();
+      if (result.accounts && result.accounts.length > 0) {
+        console.log(`[Kibisis] connected with chain: ${chainValue}`);
+        const address = normalizeAlgorandAddress(result.accounts[0]);
+        if (!address) {
+          throw new Error("Kibisis did not return a valid Algorand address");
+        }
+
+        setAlgorandAccount(address);
+        setAccount(address);
+        setActiveAlgorandWallet('kibisis');
+        localStorage.setItem("activeAlgorandWallet", "kibisis");
+        setSelectedNetwork("algorand");
+        setConnected(true);
+        await updateBalance(address);
+        toast.success("Connected to Kibisis!");
+        return address;
+      }
+    } catch (error) {
+      console.error("❌ Kibisis connection failed:", error);
+      toast.error("Kibisis connection failed");
+    }
+    return null;
+  };
+
+  /**
+   * Helper to sign Algorand transactions using the active wallet
+   */
+  const signAlgorandTransaction = async (txn) => {
+    const signerAddr = ensureValidAlgorandAddress(
+      normalizeAlgorandAddress(algorandAccount),
+      "signer address"
+    );
+
+    const { wallet } = resolveAlgorandSignerWallet();
+
+    if (wallet === "pera") {
+      if (!peraWallet) {
+        throw new Error("Pera wallet is not initialized");
+      }
+
+      const singleTxnGroups = [{ txn, signers: [signerAddr] }];
+      const signedTxnsResponse = await peraWallet.signTransaction([singleTxnGroups]);
+      const normalizedSignedTxns = normalizeSignedTransactions(signedTxnsResponse);
+
+      if (!normalizedSignedTxns.length) {
+        throw new Error("Pera wallet returned no signed transactions");
+      }
+
+      return normalizedSignedTxns[0];
+    }
+
+    if (wallet === "kibisis") {
+      const signedTxns = await signWithKibisis([txn], signerAddr);
+      return signedTxns[0];
+    }
+
+    throw new Error("No active Algorand wallet for signing");
+  };
+
+  /**
+   * Helper to sign a group of Algorand transactions
+   */
+  const signAlgorandTransactionGroup = async (txns) => {
+    const signerAddr = ensureValidAlgorandAddress(
+      normalizeAlgorandAddress(algorandAccount),
+      "signer address"
+    );
+
+    const { wallet } = resolveAlgorandSignerWallet();
+
+    if (wallet === "pera") {
+      if (!peraWallet) {
+        throw new Error("Pera wallet is not initialized");
+      }
+
+      const txnGroups = txns.map(txn => ({ txn, signers: [signerAddr] }));
+      const signedTxnsResponse = await peraWallet.signTransaction([txnGroups]);
+      const normalizedSignedTxns = normalizeSignedTransactions(signedTxnsResponse);
+
+      if (normalizedSignedTxns.length < txns.length) {
+        throw new Error(
+          `Pera wallet returned ${normalizedSignedTxns.length} signed txn(s) for a ${txns.length}-txn group`
+        );
+      }
+
+      return normalizedSignedTxns.slice(0, txns.length);
+    }
+
+    if (wallet === "kibisis") {
+      return signWithKibisis(txns, signerAddr);
+    }
+
+    throw new Error("No active Algorand wallet for signing");
+  };
+
+  // ==============================
+  // Smart Contract Interactions
+  // ==============================
+  
+  /**
+   * Transfer an ERC721 token via MetaMask
+   */
+  const transferERC721Token = async (contractAddress, toAddress, tokenId) => {
+    if (!ethersProvider || !account) {
+      throw new Error("Wallet not connected or Web3 not initialized");
+    }
+
+    try {
+      // Minimal ERC721 ABI to execute safeTransferFrom
+      const abi = [
+        "function safeTransferFrom(address from, address to, uint256 tokenId)"
+      ];
+      
+      const signer = await ethersProvider.getSigner();
+      const contract = new ethers.Contract(contractAddress, abi, signer);
+      
+      const toastId = toast.loading("Confirm transaction in MetaMask...");
+      
+      // Execute the transfer
+      const tx = await contract.safeTransferFrom(account, toAddress, tokenId);
+      
+      toast.loading("Waiting for blockchain confirmation...", { id: toastId });
+      const receipt = await tx.wait();
+      
+      toast.success("Transaction Confirmed on Blockchain!", { id: toastId });
+      
+      return { success: true, transactionHash: receipt.hash || receipt.transactionHash, receipt };
+    } catch (error) {
+      console.error("ERC721 transfer failed:", error);
+      let errorMessage = "Transaction failed or was rejected.";
+      if (error.reason) errorMessage = error.reason;
+      else if (error.message) errorMessage = error.message;
+      throw new Error(errorMessage);
+    }
+  };
+
+  // ==============================
   // Network Switching
   // ==============================
+  /**
+   * Mint an Algorand Standard Asset (ASA)
+   * @param {Object} metadata - Metadata for the asset
+   * @returns {Promise<Object>} - Transaction response
+   */
+  const mintAlgorandASA = async (metadata) => {
+    console.log("🚀 MINT_ALGORAND_ASA_V5_LOADED");
+    if (!algorandAccount || !algodClient) {
+      throw new Error("Algorand wallet not connected");
+    }
+
+    try {
+      const suggestedParams = await algodClient.getTransactionParams().do();
+      
+      // Create the Asset Config Transaction (Minting)
+      console.log("🛠️ Preparing ASA Mint Transaction...");
+      console.log("   - Raw algorandAccount:", algorandAccount);
+      console.log("   - Type of algorandAccount:", typeof algorandAccount);
+
+      const senderAddr = ensureValidAlgorandAddress(
+        normalizeAlgorandAddress(algorandAccount),
+        "sender address"
+      );
+
+      const configuredClawbackRaw =
+        metadata?.clawback_address || import.meta.env.VITE_ALGORAND_PLATFORM_ADDRESS;
+      const configuredClawback = normalizeAlgorandAddress(configuredClawbackRaw);
+      let clawbackAddr = senderAddr;
+      if (configuredClawback) {
+        try {
+          clawbackAddr = ensureValidAlgorandAddress(
+            configuredClawback,
+            "marketplace clawback address"
+          );
+          console.log("   - Using configured marketplace clawback:", clawbackAddr);
+        } catch (clawbackValidationError) {
+          console.warn(
+            "Invalid VITE_ALGORAND_PLATFORM_ADDRESS/clawback_address; falling back to creator clawback:",
+            clawbackValidationError
+          );
+        }
+      }
+
+      console.log("   - Cleaned senderAddr:", senderAddr, "Length:", senderAddr.length);
+      console.log("   ✅ Address decoding verification passed");
+      
+      if (!suggestedParams) {
+        throw new Error("Could not fetch Algorand transaction parameters");
+      }
+
+      // Use v3 SDK builder shape to avoid legacy field mismatches.
+      const assetCreateTxn = algosdk.makeAssetCreateTxnWithSuggestedParamsFromObject({
+        sender: senderAddr,
+        total: BigInt(1),
+        decimals: 0,
+        defaultFrozen: false,
+        unitName: "DRM",
+        assetName: (metadata.title || "XDRM Asset").substring(0, 32),
+        manager: senderAddr,
+        reserve: senderAddr,
+        freeze: senderAddr,
+        clawback: clawbackAddr,
+        assetURL: metadata.image_uri || "",
+        suggestedParams,
+      });
+
+      const parseMicroalgos = (value, fieldName) => {
+        try {
+          const parsed = BigInt(value);
+          if (parsed < 0n) {
+            throw new Error(`${fieldName} cannot be negative`);
+          }
+          if (parsed > BigInt(Number.MAX_SAFE_INTEGER)) {
+            throw new Error(`${fieldName} exceeds supported range`);
+          }
+          return Number(parsed);
+        } catch {
+          throw new Error(`Invalid Algorand amount for ${fieldName}`);
+        }
+      };
+
+      const registrationPaymentLeg = metadata?.registration_payment_leg;
+      const hasRegistrationFeePayment =
+        registrationPaymentLeg &&
+        registrationPaymentLeg.to &&
+        parseMicroalgos(registrationPaymentLeg.amount ?? 0, "registration payment") > 0;
+
+      let sendResult;
+      if (hasRegistrationFeePayment) {
+        const feeReceiver = ensureValidAlgorandAddress(
+          normalizeAlgorandAddress(registrationPaymentLeg.to),
+          "registration platform fee receiver"
+        );
+        const feeAmount = parseMicroalgos(
+          registrationPaymentLeg.amount,
+          "registration platform fee"
+        );
+
+        const feePaymentTxn = algosdk.makePaymentTxnWithSuggestedParamsFromObject({
+          sender: senderAddr,
+          receiver: feeReceiver,
+          amount: feeAmount,
+          suggestedParams,
+        });
+
+        // Keep asset create as group leader so sendRawTransaction txId maps to ASA creation txn.
+        const txns = [assetCreateTxn, feePaymentTxn];
+        algosdk.assignGroupID(txns);
+
+        const signedGroup = await signAlgorandTransactionGroup(txns);
+        sendResult = await algodClient.sendRawTransaction(signedGroup).do();
+      } else {
+        const signedTxn = await signAlgorandTransaction(assetCreateTxn);
+        sendResult = await algodClient.sendRawTransaction(signedTxn).do();
+      }
+
+      const txId = extractAlgorandTxId(sendResult);
+      
+      console.log("ASA Minted, TxID:", txId);
+      
+      // Wait for confirmation
+      const confirmation = await algosdk.waitForConfirmation(algodClient, txId, 4);
+      let assetIndex =
+        confirmation?.["asset-index"] ??
+        confirmation?.assetIndex ??
+        confirmation?.["assetIndex"] ??
+        null;
+
+      if (!assetIndex) {
+        try {
+          const pendingTxn = await algodClient.pendingTransactionInformation(txId).do();
+          assetIndex =
+            pendingTxn?.["asset-index"] ??
+            pendingTxn?.assetIndex ??
+            pendingTxn?.["assetIndex"] ??
+            null;
+        } catch (pendingError) {
+          console.warn("Could not fetch pending transaction info for ASA index:", pendingError);
+        }
+      }
+
+      if (!assetIndex) {
+        throw new Error("ASA minted but asset index was not found in confirmation response");
+      }
+      
+      return { hash: txId, assetIndex };
+    } catch (error) {
+      console.error("Failed to mint Algorand ASA:", error);
+      throw error;
+    }
+  };
+
+  /**
+   * Purchase a license on Algorand
+   * @param {Object} txData - Transaction data from backend
+   * @returns {Promise<Object>} - Transaction response
+   */
+  const purchaseAlgorandLicense = async (txData) => {
+    if (!algorandAccount || !algodClient) {
+      throw new Error("Algorand wallet not connected");
+    }
+
+    try {
+      const suggestedParams = await algodClient.getTransactionParams().do();
+
+      const buyerAddr = ensureValidAlgorandAddress(
+        normalizeAlgorandAddress(algorandAccount),
+        "buyer address"
+      );
+
+      const parseMicroalgos = (value, fieldName) => {
+        try {
+          const parsed = BigInt(value);
+          if (parsed <= 0n) {
+            throw new Error(`${fieldName} must be greater than zero`);
+          }
+          if (parsed > BigInt(Number.MAX_SAFE_INTEGER)) {
+            throw new Error(`${fieldName} exceeds supported range`);
+          }
+          return Number(parsed);
+        } catch {
+          throw new Error(`Invalid Algorand payment amount for ${fieldName}`);
+        }
+      };
+
+      const paymentLegs = Array.isArray(txData?.payment_legs) && txData.payment_legs.length > 0
+        ? txData.payment_legs
+        : [{ to: txData?.to, amount: txData?.value, purpose: "legacy_single_payment" }];
+
+      const paymentTxns = paymentLegs.map((leg, index) => {
+        const receiver = ensureValidAlgorandAddress(
+          normalizeAlgorandAddress(leg?.to),
+          `recipient address (payment leg ${index + 1})`
+        );
+
+        const amount = parseMicroalgos(
+          leg?.amount ?? leg?.value,
+          `payment leg ${index + 1}`
+        );
+
+        return algosdk.makePaymentTxnWithSuggestedParamsFromObject({
+          sender: buyerAddr,
+          receiver,
+          amount,
+          suggestedParams,
+        });
+      });
+
+      if (!paymentTxns.length) {
+        throw new Error("No Algorand payment legs were provided");
+      }
+
+      const hasAppCall = Number(txData?.appId) > 0 && Array.isArray(txData?.appArgs);
+
+      const txns = [];
+
+      const asaIdRaw = txData?.asaId ?? txData?.asa_id;
+      if (asaIdRaw !== undefined && asaIdRaw !== null && `${asaIdRaw}`.trim() !== "") {
+        const asaId = parseMicroalgos(asaIdRaw, "asaId");
+
+        let isOptedIn = false;
+        try {
+          const buyerAccountInfo = await algodClient.accountInformation(buyerAddr).do();
+          const buyerAssets = Array.isArray(buyerAccountInfo?.assets) ? buyerAccountInfo.assets : [];
+          isOptedIn = buyerAssets.some((asset) => Number(asset?.["asset-id"]) === asaId);
+        } catch (optInCheckError) {
+          throw new Error(`Unable to verify Algorand opt-in status: ${optInCheckError?.message || optInCheckError}`);
+        }
+
+        if (!isOptedIn) {
+          const optInTxn = algosdk.makeAssetTransferTxnWithSuggestedParamsFromObject({
+            sender: buyerAddr,
+            receiver: buyerAddr,
+            amount: 0,
+            assetIndex: asaId,
+            suggestedParams,
+          });
+
+          txns.push(optInTxn);
+        }
+      }
+
+      txns.push(...paymentTxns);
+
+      if (hasAppCall) {
+        // Optional application call used by backend for purchase audit/verification.
+        const appArgs = txData.appArgs.map((arg) =>
+          typeof arg === "string" ? new TextEncoder().encode(arg) : algosdk.encodeUint64(arg)
+        );
+
+        const appCallTxn = algosdk.makeApplicationNoOpTxnFromObject({
+          sender: buyerAddr,
+          appIndex: txData.appId,
+          appArgs,
+          suggestedParams,
+        });
+
+        txns.push(appCallTxn);
+      }
+
+      // Group transactions
+      algosdk.assignGroupID(txns);
+      
+      // Sign using abstraction helper
+      const signedTxns = await signAlgorandTransactionGroup(txns);
+      const sendResult = await algodClient.sendRawTransaction(signedTxns).do();
+      const txId = extractAlgorandTxId(sendResult);
+      
+      console.log("Algorand purchase submitted, TxID:", txId);
+      
+      // Wait for confirmation
+      await algosdk.waitForConfirmation(algodClient, txId, 4);
+      
+      return { hash: txId };
+    } catch (error) {
+      console.error("Failed to purchase Algorand license:", error);
+      throw error;
+    }
+  };
+
   const switchNetwork = async (networkKey) => {
     const config = NETWORK_CONFIGS[networkKey];
     if (!config) {
@@ -177,9 +1014,10 @@ export const Web3Provider = ({ children }) => {
       return false;
     }
 
-    if (typeof window.ethereum === "undefined") {
-      // No wallet connected, just update the selection
+    if (typeof window.ethereum === "undefined" || networkKey === "algorand") {
+      // No EVM wallet connected or switching to Algorand
       setSelectedNetwork(networkKey);
+      setConnected(networkKey === "algorand" ? !!algorandAccount : false);
       toast.success(`Switched to ${config.label}`);
       return true;
     }
@@ -234,14 +1072,62 @@ export const Web3Provider = ({ children }) => {
     return switchNetwork("sepolia");
   };
 
+  /**
+   * Connect to Pera Wallet
+   */
+  const connectPeraWallet = async () => {
+    try {
+      const pera = peraWallet || new PeraWalletConnect();
+      if (!peraWallet) {
+        setPeraWallet(pera);
+      }
+
+      const accounts = await pera.connect();
+      const address = normalizeAlgorandAddress(accounts?.[0]);
+      if (!address) {
+        throw new Error("Pera wallet did not return a valid Algorand address");
+      }
+
+      setAlgorandAccount(address);
+      setAccount(address);
+      setActiveAlgorandWallet('pera');
+      localStorage.setItem("activeAlgorandWallet", "pera");
+      setSelectedNetwork("algorand");
+      setConnected(true);
+      toast.success("Pera Wallet connected!");
+      await updateBalance(address);
+      return address;
+    } catch (error) {
+      console.error("Pera Wallet connection error:", error);
+      toast.error("Failed to connect Pera Wallet");
+      return null;
+    }
+  };
+
   // Connect wallet
-  const connectWallet = async () => {
-    if (typeof window.ethereum === "undefined") {
-      toast.error("MetaMask not installed");
-      return false;
+  const connectWallet = async (targetNetwork = selectedNetwork) => {
+    setConnecting(true);
+    const networkToUse = (targetNetwork || selectedNetwork || "wirefluid").toLowerCase();
+    const targetConfig = NETWORK_CONFIGS[networkToUse] || currentNetworkConfig;
+    
+    // Handle Algorand Connection
+    if (networkToUse === "algorand") {
+      try {
+        const addr = await connectPeraWallet();
+        setConnecting(false);
+        return addr;
+      } catch (e) {
+        console.error("Algorand connection error:", e);
+        setConnecting(false);
+        return null;
+      }
     }
 
-    setConnecting(true);
+    if (typeof window.ethereum === "undefined") {
+      toast.error("MetaMask not installed");
+      setConnecting(false);
+      return false;
+    }
 
     try {
       console.log("🔄 Requesting accounts...");
@@ -287,9 +1173,9 @@ export const Web3Provider = ({ children }) => {
       if (detectedNetwork) {
         setSelectedNetwork(detectedNetwork[0]);
         toast.success(`Wallet connected on ${detectedNetwork[1].label}!`);
-      } else if (currentChainId !== EXPECTED_CHAIN_ID) {
+      } else if (currentChainId !== targetConfig.chainId) {
         toast.error(
-          `Wrong network detected. Please switch to ${currentNetworkConfig.label}`
+          `Wrong network detected. Please switch to ${targetConfig.label}`
         );
       } else {
         toast.success("Wallet connected successfully!");
@@ -331,6 +1217,20 @@ export const Web3Provider = ({ children }) => {
 
     try {
       console.log("💰 Fetching balance for:", accountAddress);
+
+      // Handle Algorand Balance
+      if (selectedNetwork === "algorand" && algodClient) {
+        try {
+          const accountInfo = await algodClient.accountInformation(accountAddress).do();
+          const balanceAlgo = Number(accountInfo.amount) / 1000000;
+          const formattedBalance = balanceAlgo.toFixed(4);
+          console.log(`💰 Algorand Balance: ${formattedBalance} ALGO`);
+          setBalance(formattedBalance);
+          return;
+        } catch (algoError) {
+          console.error("❌ Failed to fetch Algorand balance:", algoError);
+        }
+      }
 
       if (web3 && web3.eth && typeof web3.eth.getBalance === "function") {
         try {
@@ -697,6 +1597,9 @@ export const Web3Provider = ({ children }) => {
 
   useEffect(() => {
     if (typeof window.ethereum !== "undefined") {
+      const getPreferredNetwork = () =>
+        (localStorage.getItem("selectedNetwork") || selectedNetwork || "wirefluid").toLowerCase();
+
       const handleAccountsChanged = (accounts) => {
         if (accounts.length === 0) {
           setAccount(null);
@@ -714,6 +1617,11 @@ export const Web3Provider = ({ children }) => {
 
       const handleChainChanged = (newChainId) => {
         setChainId(newChainId);
+
+        // If user preference is Algorand, avoid overriding selection from EVM provider changes.
+        if (getPreferredNetwork() === "algorand") {
+          return;
+        }
 
         // Auto-detect which of our supported networks the user switched to
         const matchedNetwork = Object.entries(NETWORK_CONFIGS).find(
@@ -736,6 +1644,11 @@ export const Web3Provider = ({ children }) => {
       // Auto-connect if previously connected
       const autoConnect = async () => {
         try {
+          // Preserve Algorand selection across reloads.
+          if (getPreferredNetwork() === "algorand") {
+            return;
+          }
+
           const accounts = await window.ethereum.request({
             method: "eth_accounts",
           });
@@ -786,7 +1699,13 @@ export const Web3Provider = ({ children }) => {
     }
   }, []);
 
-  const disconnectWallet = () => {
+  const disconnectWallet = async () => {
+    if (selectedNetwork === "algorand" && peraWallet) {
+      await peraWallet.disconnect();
+      setAlgorandAccount(null);
+      setActiveAlgorandWallet(null);
+    }
+    
     setAccount(null);
     setConnected(false);
     setBalance("0");
@@ -812,15 +1731,19 @@ export const Web3Provider = ({ children }) => {
         switchToSepolia,
         switchNetwork,
         sendTransaction,
+        transferERC721Token,
         checkTransactionStatus,
         updateBalance,
         refreshBalance,
         // Network info
         selectedNetwork,
+        algorandAccount,
         setSelectedNetwork: switchNetwork,
         currentNetworkConfig,
         networkConfigs: NETWORK_CONFIGS,
-        isCorrectNetwork: chainId === EXPECTED_CHAIN_ID,
+        isCorrectNetwork: selectedNetwork === "algorand" ? !!algorandAccount : chainId === EXPECTED_CHAIN_ID,
+        mintAlgorandASA,
+        purchaseAlgorandLicense,
         expectedChainId: EXPECTED_CHAIN_ID,
         expectedChainIdDecimal: EXPECTED_CHAIN_ID_DECIMAL,
         currencySymbol: currentNetworkConfig.nativeCurrency.symbol,

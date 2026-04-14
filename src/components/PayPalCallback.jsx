@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { artworksAPI } from '../services/api';
+import { cacheService } from '../services/cacheService';
 import LoadingSpinner from './common/LoadingSpinner';
 import { CheckCircle, XCircle } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -41,6 +42,9 @@ const PayPalCallback = () => {
 
         if (confirmation.success) {
           setStatus('success');
+          
+          // ✅ NEW: Invalidate all caches after successful PayPal payment
+          cacheService.invalidateAll();
           
           // ✅ Check if already processed (from backend response)
           if (confirmation.already_processed) {

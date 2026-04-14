@@ -25,9 +25,11 @@ import {
   Loader2,
   AlertTriangle,
   ChevronRight,
-  Smartphone
+  Smartphone,
+  Send
 } from "lucide-react";
 import { useAuth } from "../../../context/AuthContext";
+import { useWeb3 } from "../../../context/Web3Context";
 import { pslAPI } from "../../../services/api";
 import LoadingSpinner from "../../../components/common/LoadingSpinner";
 import toast from "react-hot-toast";
@@ -64,6 +66,31 @@ const formatMatchDate = (matchDateTime) => {
   return parsed.toLocaleDateString();
 };
 
+const formatMatchTime12Hour = (matchDateTime) => {
+  if (!matchDateTime || typeof matchDateTime !== "string") return "";
+
+  // Avoid fake 12:00 AM when input contains only date without a time component.
+  const hasExplicitTime = /T\d{1,2}:\d{2}|\d{1,2}:\d{2}/.test(matchDateTime);
+  if (!hasExplicitTime) return "";
+
+  const parsed = new Date(matchDateTime);
+  if (!Number.isNaN(parsed.getTime())) {
+    return parsed.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: true });
+  }
+
+  // Fallback for plain HH:mm strings.
+  const timeMatch = matchDateTime.match(/(\d{1,2}):(\d{2})/);
+  if (!timeMatch) return "";
+
+  const hour24 = Number(timeMatch[1]);
+  const minute = timeMatch[2];
+  if (Number.isNaN(hour24) || hour24 < 0 || hour24 > 23) return "";
+
+  const suffix = hour24 >= 12 ? "PM" : "AM";
+  const hour12 = hour24 % 12 || 12;
+  return `${hour12}:${minute} ${suffix}`;
+};
+
 const PSLTicketPortal = () => {
   const { isAuthenticated, user } = useAuth();
   const isAuthorizedIssuer = !!user?.email && AUTHORIZED_PSL_ISSUERS.includes(user.email.toLowerCase());
@@ -76,6 +103,11 @@ const PSLTicketPortal = () => {
   const [isRevealLoading, setIsRevealLoading] = useState(false);
   const [countdown, setCountdown] = useState(0);
   const [error, setError] = useState(null);
+  
+  // Transfer State
+  const [transferTicketObj, setTransferTicketObj] = useState(null);
+  const [isTransferring, setIsTransferring] = useState(false);
+  const { transferERC721Token, currentNetworkConfig, connected, connectWallet } = useWeb3();
   
   // Refs for intervals
   const countdownRef = useRef(null);
@@ -199,6 +231,55 @@ const PSLTicketPortal = () => {
     setCountdown(0);
   };
 
+  // Handle Ticket Transfer
+  const handleTransfer = async (recipientWallet, resalePrice, originalPrice = 0) => {
+    if (!transferTicketObj) return;
+    
+    if (!connected) {
+      toast.error("Please connect your wallet first");
+      await connectWallet();
+      return;
+    }
+
+    setIsTransferring(true);
+    
+    try {
+      // 1. Web3 transfer (Metamask)
+      const tokenId = transferTicketObj.token_id;
+      
+      if (tokenId === undefined || tokenId === null) {
+        toast.error("Error: This ticket has no Token ID registered on-chain.");
+        setIsTransferring(false);
+        return;
+      }
+
+      const contractAddress = currentNetworkConfig.contractAddress;
+      console.log(`🚀 Starting transfer for Token #${tokenId} on ${contractAddress}`);
+      
+      const transferRes = await transferERC721Token(
+        contractAddress, 
+        recipientWallet, 
+        tokenId
+      );
+      
+      // 2. Sync with backend
+      await pslAPI.transferTicketSync(transferTicketObj.ticket_id, {
+        recipient_wallet: recipientWallet,
+        tx_hash: transferRes.transactionHash,
+        resale_price: parseFloat(resalePrice) || 0,
+        original_price: parseFloat(originalPrice) || 0
+      });
+      
+      toast.success("Ticket Transferred Successfully!");
+      setTransferTicketObj(null);
+      fetchTickets(); // Refresh
+    } catch (err) {
+      console.error("Transfer failed:", err);
+    } finally {
+      setIsTransferring(false);
+    }
+  };
+
   // Effects
   useEffect(() => {
     fetchTickets();
@@ -309,6 +390,7 @@ const PSLTicketPortal = () => {
               key={ticket.ticket_id}
               ticket={ticket}
               onReveal={() => revealQR(ticket)}
+              onTransferClick={() => setTransferTicketObj(ticket)}
               isAuthorizedIssuer={isAuthorizedIssuer}
               isLoading={isRevealLoading && selectedTicket?.ticket_id === ticket.ticket_id}
             />
@@ -328,18 +410,30 @@ const PSLTicketPortal = () => {
           getCountdownColor={getCountdownColor}
         />
       )}
+
+      {/* Transfer Modal */}
+      {transferTicketObj && (
+        <TransferModal
+          ticket={transferTicketObj}
+          isOpen={!!transferTicketObj}
+          onClose={() => setTransferTicketObj(null)}
+          onTransfer={handleTransfer}
+          isTransferring={isTransferring}
+        />
+      )}
     </div>
   );
 };
 
 // Ticket Card Component
-const TicketCard = ({ ticket, onReveal, isLoading, isAuthorizedIssuer }) => {
+const TicketCard = ({ ticket, onReveal, onTransferClick, isLoading, isAuthorizedIssuer }) => {
   const isRedeemed = ticket.is_redeemed;
   const isIssuerView = isAuthorizedIssuer === true;
   const [imageFailed, setImageFailed] = useState(false);
   const normalizedImageUrl = !imageFailed
     ? normalizeTicketImageSource(ticket.image_url || ticket.metadata_uri)
     : "";
+  const matchTime = formatMatchTime12Hour(ticket.match_datetime);
   
   return (
     <div className={`
@@ -403,6 +497,12 @@ const TicketCard = ({ ticket, onReveal, isLoading, isAuthorizedIssuer }) => {
               <span>{formatMatchDate(ticket.match_datetime)}</span>
             </div>
           )}
+          {matchTime && (
+            <div className="flex items-center gap-2">
+              <Clock className="w-4 h-4 text-emerald-600" />
+              <span>{matchTime}</span>
+            </div>
+          )}
         </div>
 
         {/* Action */}
@@ -411,36 +511,49 @@ const TicketCard = ({ ticket, onReveal, isLoading, isAuthorizedIssuer }) => {
             Uploaded Ticket Record
           </div>
         ) : (
-          <button
-            onClick={onReveal}
-            disabled={isRedeemed || isLoading}
-            className={`
-              w-full py-3 px-4 rounded-xl font-medium transition-all duration-200
-              flex items-center justify-center gap-2
-              ${isRedeemed
-                ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
-                : 'bg-gradient-to-r from-emerald-500 to-green-600 text-white hover:from-emerald-600 hover:to-green-700 hover:shadow-lg hover:shadow-emerald-200'
-              }
-            `}
-          >
-            {isLoading ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Verifying...</span>
-              </>
-            ) : isRedeemed ? (
-              <>
-                <XCircle className="w-4 h-4" />
-                <span>Already Used</span>
-              </>
-            ) : (
-              <>
-                <QrCode className="w-4 h-4" />
-                <span>Reveal Pass</span>
-                <ChevronRight className="w-4 h-4" />
-              </>
+          <div className="flex flex-col gap-2 relative">
+            <button
+              onClick={onReveal}
+              disabled={isRedeemed || isLoading}
+              className={`
+                w-full py-3 px-4 rounded-xl font-medium transition-all duration-200
+                flex items-center justify-center gap-2
+                ${isRedeemed
+                  ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                  : 'bg-gradient-to-r from-emerald-500 to-green-600 text-white hover:from-emerald-600 hover:to-green-700 hover:shadow-lg hover:shadow-emerald-200'
+                }
+              `}
+            >
+              {isLoading ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Verifying...</span>
+                </>
+              ) : isRedeemed ? (
+                <>
+                  <XCircle className="w-4 h-4" />
+                  <span>Already Used</span>
+                </>
+              ) : (
+                <>
+                  <QrCode className="w-4 h-4" />
+                  <span>Reveal Pass</span>
+                  <ChevronRight className="w-4 h-4" />
+                </>
+              )}
+            </button>
+            
+            {!isRedeemed && (
+              <button
+                onClick={onTransferClick}
+                disabled={isLoading}
+                className="w-full py-2.5 px-4 rounded-xl font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 transition-colors flex items-center justify-center gap-2"
+              >
+                <Send className="w-4 h-4" />
+                <span>Transfer / Resell</span>
+              </button>
             )}
-          </button>
+          </div>
         )}
       </div>
     </div>
@@ -545,6 +658,141 @@ const QRRevealModal = ({
               <span className="text-white">Close</span>
             </button>
           </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// Transfer Modal Component
+const TransferModal = ({ ticket, isOpen, onClose, onTransfer, isTransferring }) => {
+  const [recipientWallet, setRecipientWallet] = useState("");
+  const [resalePrice, setResalePrice] = useState("");
+  const [errorStatus, setErrorStatus] = useState("");
+  
+  // Use actual price from database with a minimal fallback if data is somehow missing
+  const originalPrice = ticket.price || 0; 
+  const maxPrice = originalPrice * 1.5;
+
+  const handlePriceChange = (e) => {
+    const val = e.target.value;
+    setResalePrice(val);
+    
+    if (val && parseFloat(val) > maxPrice) {
+      setErrorStatus(`Price exceeds 150% anti-scalping cap (Max: ${maxPrice} W)`);
+    } else {
+      setErrorStatus("");
+    }
+  };
+
+  const submitTransfer = () => {
+    if (!recipientWallet.trim()) {
+      setErrorStatus("Recipient wallet is required");
+      return;
+    }
+    if (resalePrice && parseFloat(resalePrice) > maxPrice) {
+      setErrorStatus(`Price exceeds 150% anti-scalping cap`);
+      return;
+    }
+    onTransfer(recipientWallet.trim(), resalePrice, originalPrice);
+  };
+
+  if (!isOpen) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
+      <div className="bg-white rounded-3xl max-w-md w-full overflow-hidden shadow-2xl border border-slate-200">
+        
+        <div className="p-5 border-b border-slate-100 bg-slate-50 flex justify-between items-center">
+          <div>
+            <h2 className="text-xl font-bold flex items-center gap-2 text-slate-800">
+              <Send className="w-5 h-5 text-emerald-600" />
+              Transfer Ticket
+            </h2>
+            <p className="text-sm text-slate-500 mt-1">Send to a friend or sell safely</p>
+          </div>
+        </div>
+
+        <div className="p-6 space-y-5">
+          {/* Ticket mini info */}
+          <div className="flex gap-4 p-3 bg-slate-50 rounded-xl border border-slate-100">
+            <div className="w-16 h-16 rounded-lg bg-emerald-100 overflow-hidden flex-shrink-0">
+              {ticket.image_url ? (
+                <img src={normalizeTicketImageSource(ticket.image_url)} className="w-full h-full object-cover" alt="ticket" />
+              ) : (
+                <div className="w-full h-full flex items-center justify-center bg-emerald-500"><Ticket className="w-8 h-8 text-white" /></div>
+              )}
+            </div>
+            <div>
+              <h4 className="font-semibold text-slate-800 text-sm line-clamp-1">{ticket.title}</h4>
+              <p className="text-xs text-slate-500 mt-1">Seat {ticket.seat_number} - {ticket.stand}</p>
+              <p className="text-xs font-mono text-emerald-600 mt-1 bg-emerald-100 px-2 py-0.5 rounded inline-block">ID: #{ticket.token_id || ticket.ticket_id.slice(-6)}</p>
+            </div>
+          </div>
+
+          <div className="space-y-4">
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1.5">Recipient Wallet Address</label>
+              <input 
+                type="text" 
+                placeholder="0x..." 
+                value={recipientWallet}
+                onChange={(e) => setRecipientWallet(e.target.value)}
+                className="w-full p-3 bg-white border border-slate-200 rounded-xl outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200 transition-all font-mono text-sm"
+              />
+            </div>
+            
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1.5">Resale Price (WIRE)</label>
+              <div className="relative">
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 font-bold">W</span>
+                <input 
+                  type="number" 
+                  placeholder={originalPrice.toString()} 
+                  value={resalePrice}
+                  onChange={handlePriceChange}
+                  className={`w-full p-3 pl-8 bg-white border rounded-xl outline-none transition-all ${errorStatus ? 'border-red-300 focus:ring-red-200 focus:border-red-500' : 'border-slate-200 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200'}`}
+                />
+              </div>
+              <p className="text-xs text-slate-500 mt-1.5 flex justify-between">
+                <span>Original: {originalPrice} W</span>
+                <span className="text-amber-600 font-medium">Max Allowed: {maxPrice} W</span>
+              </p>
+            </div>
+
+            {errorStatus && (
+              <div className="flex items-center gap-2 text-sm text-red-600 bg-red-50 p-3 rounded-xl border border-red-100">
+                <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+                <span>{errorStatus}</span>
+              </div>
+            )}
+            
+            <div className="flex items-start gap-2 text-xs text-slate-500 bg-slate-50 p-3 rounded-xl">
+              <Shield className="w-4 h-4 text-emerald-500 flex-shrink-0 mt-0.5" />
+              <p>This transaction transfers official ownership via the WireFluid Testnet. The ticket will instantly adapt to the new owner's wallet.</p>
+            </div>
+          </div>
+        </div>
+
+        <div className="p-4 border-t border-slate-100 bg-slate-50 flex gap-3">
+          <button
+            onClick={onClose}
+            disabled={isTransferring}
+            className="flex-1 py-3 px-4 bg-white hover:bg-slate-50 text-slate-700 rounded-xl font-medium border border-slate-200 transition-colors"
+          >
+            Cancel
+          </button>
+          <button
+            onClick={submitTransfer}
+            disabled={isTransferring || !!errorStatus || !recipientWallet.trim()}
+            className="flex-1 py-3 px-4 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl font-medium shadow-lg shadow-emerald-200 transition-all flex items-center justify-center gap-2"
+          >
+            {isTransferring ? (
+              <><Loader2 className="w-4 h-4 animate-spin" /> Confirming in Wallet...</>
+            ) : (
+              <><Send className="w-4 h-4" /> Transfer Now</>
+            )}
+          </button>
         </div>
       </div>
     </div>

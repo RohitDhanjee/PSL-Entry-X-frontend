@@ -2,7 +2,8 @@ import React, { useState, useEffect } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
 import { useWeb3 } from "../context/Web3Context";
 import { useAuth } from "../context/AuthContext";
-import { artworksAPI } from "../services/api";
+import { artworksAPI, recommendationAPI } from "../services/api";
+import { cacheService } from "../services/cacheService";
 import { UserIdentifier, CurrencyConverter, ArtworkStatus } from "../utils/currencyUtils";
 import { useSettings } from "../context/SettingsContext";
 import {
@@ -35,11 +36,12 @@ const SalePage = () => {
     web3,
     web3Utils,
     connectWallet,
-    switchToSepolia,
+    switchNetwork,
+    selectedNetwork,
     currentNetworkConfig,
     currencySymbol,
     explorerUrl,
-    selectedNetwork,
+    purchaseAlgorandLicense, // Potentially use this for sales too if logic is same
   } = useWeb3();
   const { isAuthenticated, user } = useAuth();
   const { enablePayPal, enableCrypto } = useSettings();
@@ -55,6 +57,11 @@ const SalePage = () => {
   const [error, setError] = useState(null);
   const [simulationResults, setSimulationResults] = useState(null);
   const [paymentMethod, setPaymentMethod] = useState("paypal");
+  const isTicketItem = artwork?.is_psl_ticket === true;
+  const itemNameLower = isTicketItem ? "ticket" : "artwork";
+  const itemNameTitle = isTicketItem ? "Ticket" : "Artwork";
+  const isAlgorandNetwork = ((selectedNetwork || artwork?.network || "").toLowerCase() === "algorand");
+  const ALGORAND_MIN_TX_FEE_ALGO = 0.001;
 
   // Get user identifier
   const userIdentifier = UserIdentifier.getUserIdentifier(user);
@@ -62,8 +69,31 @@ const SalePage = () => {
   const hasWallet = UserIdentifier.hasWalletAddress(user);
   const hasPayPal = UserIdentifier.hasPaymentMethod(user, "paypal");
   const availablePaymentMethods = UserIdentifier.getAvailablePaymentMethods(user);
-  const [gasEstimate, setGasEstimate] = useState(0.01); // Default gas estimate
+  const [gasEstimate, setGasEstimate] = useState(0); // Network-aware estimate is set below
   const [prepareResponseData, setPrepareResponseData] = useState(null); // Store prepare response
+
+  const estimateAlgorandNetworkFee = (txPayload) => {
+    const paymentLegCount =
+      Array.isArray(txPayload?.payment_legs) && txPayload.payment_legs.length > 0
+        ? txPayload.payment_legs.length
+        : (txPayload?.to && txPayload?.value ? 1 : 0);
+
+    const hasAppCall = Number(txPayload?.appId || 0) > 0 && Array.isArray(txPayload?.appArgs);
+    const requiresOptIn = Boolean(txPayload?.requiresOptIn) || txPayload?.buyerOptedIn === false;
+
+    // payment(s) + optional opt-in + optional app call
+    const txCount = Math.max(1, paymentLegCount) + (requiresOptIn ? 1 : 0) + (hasAppCall ? 1 : 0);
+    return Number((txCount * ALGORAND_MIN_TX_FEE_ALGO).toFixed(6));
+  };
+
+  useEffect(() => {
+    if (isAlgorandNetwork) {
+      // Default before prepare call: usually 3 txns (2 payments + 1 app call).
+      setGasEstimate(0.003);
+    } else {
+      setGasEstimate(0.01);
+    }
+  }, [isAlgorandNetwork]);
 
   // Fetch artwork data
   useEffect(() => {
@@ -178,9 +208,9 @@ const SalePage = () => {
         account &&
         account.toLowerCase() === blockchainInfo.owner.toLowerCase();
 
-      if (isCryptoOwner || isPayPalOwner || isBlockchainOwner) {
-        console.log("✅ User is the owner, redirecting to artwork detail page");
-        toast("This is your artwork. You cannot purchase your own artwork.");
+      if (isAuthenticated && (isCryptoOwner || isPayPalOwner || isBlockchainOwner)) {
+        console.log(`✅ User is the owner, redirecting to ${itemNameLower} detail page`);
+        toast(`This is your ${itemNameLower}. You cannot purchase your own ${itemNameLower}.`);
         navigate(`/artwork/${artworkId}`);
       }
     }
@@ -679,7 +709,7 @@ const SalePage = () => {
 
   const handlePurchase = async () => {
     if (!isAuthenticated) {
-      toast.error("Please log in to purchase");
+      toast.error(`Please log in to purchase this ${itemNameLower}`);
       return;
     }
     // ✅ STEP 1: CHECK PAYMENT METHOD FIRST
@@ -709,7 +739,8 @@ const SalePage = () => {
 
         // / ✅ LOG THE REQUEST
         const requestData = {
-          token_id: parseInt(tokenId),
+          token_id: artwork?.token_id || tokenId,
+          artwork_id: artworkId,
           buyer_address: user?.wallet_address || user?.email || 'paypal_user',
           payment_method: "paypal"
         };
@@ -723,7 +754,8 @@ const SalePage = () => {
           : (blockchainInfo?.owner || artwork.owner_address || 'unknown');
 
         const prepareResponse = await artworksAPI.prepareSaleTransaction({
-          token_id: parseInt(tokenId),
+          token_id: artwork?.token_id || tokenId,
+          artwork_id: artworkId,
           buyer_address: user?.wallet_address || user?.email || userIdentifier || 'paypal_user',
           seller_address: sellerAddress,
           payment_method: "paypal",
@@ -779,25 +811,28 @@ const SalePage = () => {
     if (paymentMethod === "crypto") {
       if (!account) {
         toast.error("Please connect your wallet to proceed with the purchase");
-        setError("Wallet not connected. Please connect your wallet to purchase this artwork.");
+        setError(`Wallet not connected. Please connect your wallet to purchase this ${itemNameLower}.`);
         const connected = await connectWallet();
         if (!connected) return;
       }
 
-      if (!isCorrectNetwork) {
-        toast.error(`Please switch to ${currentNetworkConfig.label} to proceed with the purchase`);
-        setError(`Wrong network. Please switch to ${currentNetworkConfig.label} to make purchases.`);
-        const switched = await switchToSepolia();
+      const artworkNetwork = (artwork?.network || "sepolia").toLowerCase();
+      const activeNetwork = (selectedNetwork || "").toLowerCase();
+      if (activeNetwork !== artworkNetwork) {
+        toast.error(`Please switch to ${artworkNetwork} to proceed with the purchase`);
+        setError(`Wrong network. Please switch to ${artworkNetwork} to purchase ${itemNameLower}s.`);
+        const switched = await switchNetwork(artworkNetwork);
         if (!switched) {
-          setError(`Please switch to ${currentNetworkConfig.label} to make purchases.`);
+          setError(`Please switch to ${artworkNetwork} to make purchases.`);
           return;
         }
         // Clear error if network switch successful
         setError(null);
       }
 
-      // ✅ COMPREHENSIVE WEB3 CHECK
-      if (!web3 || !web3.utils) {
+      // ✅ COMPREHENSIVE WEB3 CHECK (EVM only)
+      // Algorand purchases use algod + wallet signer and do not require web3.
+      if (selectedNetwork !== "algorand" && (!web3 || !web3.utils)) {
         console.error("Web3 not available:", {
           web3: !!web3,
           utils: web3?.utils,
@@ -825,7 +860,7 @@ const SalePage = () => {
     if (isOnChain) {
       // On-chain artworks: MUST use crypto and check blockchain owner
       if (paymentMethod !== "crypto") {
-        toast.error("On-chain artworks can only be purchased with crypto");
+        toast.error(`On-chain ${itemNameLower}s can only be purchased with crypto`);
         return;
       }
       if (
@@ -840,7 +875,7 @@ const SalePage = () => {
       // Off-chain artworks: Can ONLY use off-chain payment methods (PayPal, etc.)
       // Crypto payment is NOT allowed for off-chain artworks
       if (paymentMethod === "crypto") {
-        toast.error("Off-chain artworks can only be purchased with off-chain payment methods (PayPal, etc.)");
+        toast.error(`Off-chain ${itemNameLower}s can only be purchased with off-chain payment methods (PayPal, etc.)`);
         return;
       } else if (paymentMethod === "paypal") {
         // PayPal payment: check owner_id
@@ -857,18 +892,20 @@ const SalePage = () => {
       }
     }
 
-    // Use artwork price
+    // Use listed sale price
     const price = artwork.price;
 
     if (price <= 0 || isNaN(price)) {
-      toast.error("Artwork price is not set or invalid");
+      toast.error(`${itemNameTitle} price is not set or invalid`);
       return;
     }
 
     // For crypto, check balance
     if (paymentMethod === "crypto") {
       const balanceEth = parseFloat(balance);
-      const requiredBalance = price + 0.01; // Include gas estimate
+      const fallbackEstimate = isAlgorandNetwork ? 0.003 : 0.01;
+      const effectiveGasEstimate = Number(gasEstimate) > 0 ? Number(gasEstimate) : fallbackEstimate;
+      const requiredBalance = price + effectiveGasEstimate;
 
       if (balanceEth < requiredBalance) {
         const symbol = CurrencyConverter.getSymbol(artwork?.network);
@@ -893,11 +930,16 @@ const SalePage = () => {
         paymentMethod,
       });
 
-      // ✅ SAFE PRICE CONVERSION WITH MULTIPLE FALLBACKS
+      // ✅ SAFE PRICE CONVERSION WITH NETWORK-AWARE UNITS
       let salePriceWei;
 
+      if (selectedNetwork === "algorand") {
+        // For Algorand we pass microalgos (1 ALGO = 1_000_000 microalgos).
+        salePriceWei = Math.round(Number(price) * 1_000_000).toString();
+      }
+
       // Method 1: Use web3 from context (preferred)
-      if (web3 && web3.utils) {
+      else if (web3 && web3.utils) {
         console.log("Using Web3 from context for price conversion");
         salePriceWei = web3.utils.toWei(price.toString(), "ether");
       }
@@ -919,13 +961,13 @@ const SalePage = () => {
 
       console.log("💰 Price conversion:", {
         eth: price,
-        wei: salePriceWei,
-        method: "web3 context",
+        base_units: salePriceWei,
+        method: selectedNetwork === "algorand" ? "microalgos" : "wei",
       });
 
       // ✅ FIXED: Send proper request body with correct field names
       const prepareResponse = await artworksAPI.prepareSaleTransaction({
-        token_id: parseInt(artwork.token_id || 0),
+        token_id: artwork?.token_id || tokenId,
         artwork_id: artworkId,
         buyer_address: account || userIdentifier,
         seller_address: blockchainInfo.owner,
@@ -936,10 +978,6 @@ const SalePage = () => {
 
       // ✅ Store prepare response and gas estimate
       setPrepareResponseData(prepareResponse);
-      if (prepareResponse?.gas_estimate_eth) {
-        setGasEstimate(prepareResponse.gas_estimate_eth);
-        console.log(`💰 Gas estimate from backend: ${prepareResponse.gas_estimate_eth} ETH`);
-      }
 
       console.log("✅ Sale preparation response:", prepareResponse);
 
@@ -970,6 +1008,15 @@ const SalePage = () => {
         throw new Error("Blockchain transaction required but not provided");
       }
 
+      if (selectedNetwork === "algorand") {
+        const algorandFeeEstimate = estimateAlgorandNetworkFee(transactionData);
+        setGasEstimate(algorandFeeEstimate);
+        console.log(`💰 Algorand network fee estimate: ${algorandFeeEstimate} ALGO`);
+      } else if (prepareResponse?.gas_estimate_eth) {
+        setGasEstimate(prepareResponse.gas_estimate_eth);
+        console.log(`💰 Gas estimate from backend: ${prepareResponse.gas_estimate_eth} ETH`);
+      }
+
       const requiresBlockchain = prepareResponse.requires_blockchain !== false;
       const mode = prepareResponse.mode || "REAL";
 
@@ -979,42 +1026,46 @@ const SalePage = () => {
           paymentMethod === "crypto") &&
         requiresBlockchain
       ) {
-        // Prepare transaction parameters for MetaMask
-        const txParams = {
-          to: transactionData.to,
-          data: transactionData.data,
-          from: account,
-          value: transactionData.value, // This should already be in wei hex format
-        };
+        let result;
+        if (selectedNetwork === "algorand") {
+          console.log("🅰️ Sending transaction to Pera Wallet:", transactionData);
+          result = await purchaseAlgorandLicense(transactionData);
+        } else {
+          // Prepare transaction parameters for MetaMask
+          const txParams = {
+            to: transactionData.to,
+            data: transactionData.data,
+            from: account,
+            value: transactionData.value, // This should already be in wei hex format
+          };
 
-        // Add gas settings
-        if (
-          transactionData.maxFeePerGas &&
-          transactionData.maxPriorityFeePerGas
-        ) {
-          txParams.maxFeePerGas = transactionData.maxFeePerGas;
-          txParams.maxPriorityFeePerGas = transactionData.maxPriorityFeePerGas;
-        } else if (transactionData.gasPrice) {
-          txParams.gasPrice = transactionData.gasPrice;
+          // Add gas settings
+          if (
+            transactionData.maxFeePerGas &&
+            transactionData.maxPriorityFeePerGas
+          ) {
+            txParams.maxFeePerGas = transactionData.maxFeePerGas;
+            txParams.maxPriorityFeePerGas = transactionData.maxPriorityFeePerGas;
+          } else if (transactionData.gasPrice) {
+            txParams.gasPrice = transactionData.gasPrice;
+          }
+
+          // Add gas limit if provided
+          if (transactionData.gas) {
+            txParams.gasLimit = transactionData.gas;
+          }
+
+          // Add chain ID if provided
+          if (transactionData.chainId) {
+            txParams.chainId = parseInt(transactionData.chainId, 16);
+          }
+
+          console.log("🦊 Sending transaction to MetaMask:", txParams);
+          result = await sendTransaction(txParams);
         }
-
-        // Add gas limit if provided
-        if (transactionData.gas) {
-          txParams.gasLimit = transactionData.gas;
-        }
-
-        // Add chain ID if provided
-        if (transactionData.chainId) {
-          txParams.chainId = parseInt(transactionData.chainId, 16);
-        }
-
-        console.log("🦊 Sending transaction to MetaMask:", txParams);
-
-        // ✅ This WILL trigger MetaMask popup
-        const result = await sendTransaction(txParams);
 
         if (!result || !result.hash) {
-          throw new Error("No transaction hash received from MetaMask");
+          throw new Error("No transaction hash received from wallet");
         }
 
         toast.success(
@@ -1031,7 +1082,7 @@ const SalePage = () => {
           // ✅ FIXED: Send proper confirmation data
           await artworksAPI.confirmSale({
             tx_hash: result.hash,
-            token_id: parseInt(artwork.token_id || 0),
+            token_id: artwork?.token_id || tokenId,
             artwork_id: artworkId,
             buyer_address: account,
             seller_address: blockchainInfo.owner,
@@ -1044,6 +1095,9 @@ const SalePage = () => {
           toast.success(
             "✅ Purchase completed successfully! Transaction confirmed on blockchain."
           );
+          
+          // ✅ NEW: Invalidate all caches after successful purchase
+          cacheService.invalidateAll();
 
           // Refresh data to show new owner
           await fetchArtworkData();
@@ -1053,14 +1107,14 @@ const SalePage = () => {
           }, 2000);
         } catch (confirmationError) {
           console.error("Sale confirmation failed:", confirmationError);
-          // Even if confirmation fails, the transaction might still succeed
-          toast.success(
-            "✅ Transaction submitted! Please check your collection in a few moments."
-          );
+          const backendDetail =
+            confirmationError?.response?.data?.detail ||
+            confirmationError?.message ||
+            "Sale confirmation failed on backend";
 
-          setTimeout(() => {
-            navigate(`/artwork/${tokenId}`);
-          }, 2000);
+          setError(`Transaction submitted but confirmation failed: ${backendDetail}`);
+          toast.error(`Confirmation failed: ${backendDetail}`);
+          return;
         }
       } else {
         throw new Error(
@@ -1072,7 +1126,7 @@ const SalePage = () => {
 
       // ✅ IMPROVED: Better error handling
       if (error.code === 4001) {
-        setError("Transaction cancelled by user in MetaMask");
+        setError("Transaction cancelled by user in wallet");
         toast.error("Transaction cancelled by user");
       } else if (error.code === -32603) {
         setError(
@@ -1080,13 +1134,13 @@ const SalePage = () => {
         );
         toast.error("Transaction failed. Check gas settings.");
       } else if (error.message?.includes("insufficient funds")) {
-        setError("Insufficient funds. Please add ETH to your wallet.");
-        toast.error("Insufficient funds. Add ETH to your wallet.");
+        setError("Insufficient funds. Please add funds to your wallet.");
+        toast.error("Insufficient funds. Add funds to your wallet.");
       } else if (
         error.message?.includes("user rejected") ||
         error.message?.includes("denied")
       ) {
-        setError("Transaction rejected by user in MetaMask.");
+        setError("Transaction rejected by user in wallet.");
         toast.error("Transaction rejected by user");
       } else if (error.message?.includes("demo mode")) {
         setError(
@@ -1188,10 +1242,10 @@ const SalePage = () => {
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
         <div className="text-center bg-red-50 border border-red-200 rounded-lg p-8">
           <h2 className="text-2xl font-bold text-gray-900 mb-4">
-            Artwork Not Found
+            Item Not Found
           </h2>
           <p className="text-gray-600 mb-4">
-            {error || "The requested artwork could not be loaded."}
+            {error || "The requested item could not be loaded."}
           </p>
           <Link
             to="/explorer"
@@ -1209,7 +1263,7 @@ const SalePage = () => {
 
   // Create fallback blockchainInfo if missing (to prevent crashes)
   const safeBlockchainInfo = blockchainInfo || {
-    token_id: parseInt(tokenId),
+    token_id: artwork?.token_id || tokenId,
     owner: artwork?.owner_address || "Unknown",
     creator: artwork?.creator_address || "Unknown",
     royalty_percentage: artwork?.royalty_percentage || 0,
@@ -1222,7 +1276,8 @@ const SalePage = () => {
   // Show warning if using fallback data
   const isUsingFallbackData =
     safeBlockchainInfo?.blockchain_status === "fallback" ||
-    safeBlockchainInfo?.blockchain_status === "partial";
+    safeBlockchainInfo?.blockchain_status === "partial" ||
+    safeBlockchainInfo?.blockchain_status === "unavailable";
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
@@ -1235,9 +1290,9 @@ const SalePage = () => {
             </div>
           </div>
           <h1 className="text-3xl font-bold text-gray-900 mb-2">
-            Purchase Artwork
+            Purchase {itemNameTitle}
           </h1>
-          <p className="text-lg text-gray-600">Artwork #{tokenId}</p>
+          <p className="text-lg text-gray-600">{itemNameTitle} #{tokenId}</p>
         </div>
         <Link
           to={`/explorer`}
@@ -1297,14 +1352,14 @@ const SalePage = () => {
                 <>
                   <Wallet className="w-5 h-5 text-blue-600 mr-2" />
                   <p className="text-blue-800 text-sm font-medium">
-                    This artwork is registered on blockchain. Crypto payment required.
+                    This {itemNameLower} is registered on blockchain. Crypto payment required.
                   </p>
                 </>
               ) : (
                 <>
                   <CreditCard className="w-5 h-5 text-green-600 mr-2" />
                   <p className="text-green-800 text-sm font-medium">
-                    This artwork is registered off-chain. Off-chain payment methods required.
+                    This {itemNameLower} is registered off-chain. Off-chain payment methods required.
                   </p>
                 </>
               )}
@@ -1373,7 +1428,7 @@ const SalePage = () => {
 
           <div className="p-6">
             <h2 className="text-2xl font-bold text-gray-900 mb-4">
-              {artwork.title || `Artwork #${tokenId}`}
+              {artwork.title || `${itemNameTitle} #${tokenId}`}
             </h2>
 
             {artwork.description && (
@@ -1431,18 +1486,20 @@ const SalePage = () => {
               </div>
 
               <div className="flex justify-between items-center">
-                <span className="text-sm text-gray-500">Artwork Price</span>
+                <span className="text-sm text-gray-500">{itemNameTitle} Price</span>
                 <span className="text-sm font-semibold text-gray-900">
                   {formatPrice(artwork.price)}
                 </span>
               </div>
 
-              <div className="flex justify-between items-center">
-                <span className="text-sm text-gray-500">Royalty</span>
-                <span className="text-sm font-semibold text-gray-900">
-                  {((safeBlockchainInfo.royalty_percentage || 0) / 100).toFixed(2)}%
-                </span>
-              </div>
+              {!isTicketItem && (
+                <div className="flex justify-between items-center">
+                  <span className="text-sm text-gray-500">Royalty</span>
+                  <span className="text-sm font-semibold text-gray-900">
+                    {((safeBlockchainInfo.royalty_percentage || 0) / 100).toFixed(2)}%
+                  </span>
+                </div>
+              )}
 
               <div className="flex justify-between items-center">
                 <span className="text-sm text-gray-500">Sale Type</span>
@@ -1490,20 +1547,22 @@ const SalePage = () => {
               {ArtworkStatus.isOnChainArtwork(artwork) && (
                 <div className="flex justify-between items-center">
                   <span className="text-sm text-gray-500">Blockchain Status</span>
-                  <span
-                    className={`text-sm px-2 py-1 rounded-full ${safeBlockchainInfo.blockchain_status === "full"
-                      ? "bg-green-100 text-green-800"
-                      : safeBlockchainInfo.blockchain_status === "partial"
-                        ? "bg-yellow-100 text-yellow-800"
-                        : "bg-red-100 text-red-800"
-                      }`}
-                  >
-                    {safeBlockchainInfo.blockchain_status === "full"
-                      ? "Live"
-                      : safeBlockchainInfo.blockchain_status === "partial"
-                        ? "Partial"
-                        : "Fallback"}
-                  </span>
+                  {(() => {
+                    const isLiveStatus =
+                      safeBlockchainInfo.blockchain_status === "full" ||
+                      safeBlockchainInfo.blockchain_status === "algorand";
+
+                    return (
+                      <span
+                        className={`text-sm px-2 py-1 rounded-full ${isLiveStatus
+                          ? "bg-green-100 text-green-800"
+                          : "bg-red-100 text-red-800"
+                          }`}
+                      >
+                        {isLiveStatus ? "Live" : "Fallback"}
+                      </span>
+                    );
+                  })()}
                 </div>
               )}
             </div>
@@ -1523,17 +1582,17 @@ const SalePage = () => {
                 Authentication Required
               </h4>
               <p className="text-gray-600">
-                Please log in to purchase this artwork.
+                Please log in to purchase this {itemNameLower}.
               </p>
             </div>
           ) : artwork.price <= 0 ? (
             <div className="text-center py-8">
               <AlertTriangle className="w-12 h-12 text-red-500 mx-auto mb-4" />
               <h4 className="text-lg font-semibold text-gray-900 mb-2">
-                Price Not Set
+                {itemNameTitle} Price Not Set
               </h4>
               <p className="text-gray-600">
-                This artwork does not have a price set. Cannot purchase.
+                This {itemNameLower} does not have a price set. Cannot purchase.
               </p>
             </div>
           ) : (
@@ -1541,13 +1600,13 @@ const SalePage = () => {
               {/* Fixed Price Display */}
               <div className="mb-6 p-4 bg-blue-50 border border-blue-200 rounded-lg">
                 <h4 className="font-semibold text-blue-900 mb-2">
-                  Artwork Price
+                  {itemNameTitle} Price
                 </h4>
                 <div className="text-2xl font-bold text-blue-800">
                   {formatPrice(artwork.price)}
                 </div>
                 <p className="text-sm text-blue-600 mt-1">
-                  This is the fixed price set by the owner
+                  This is the fixed price set by the seller
                 </p>
               </div>
 
@@ -1573,14 +1632,18 @@ const SalePage = () => {
                       return (
                         <div className="w-full px-4 py-3 border border-red-300 rounded-lg bg-red-50">
                           <p className="text-red-700 text-sm font-medium">
-                            Crypto payments are currently disabled. This artwork requires crypto payment as it is registered on blockchain.
+                            Crypto payments are currently disabled. This {itemNameLower} requires crypto payment as it is registered on blockchain.
                           </p>
                         </div>
                       );
                     }
                     return (
                       <div className="w-full px-4 py-3 border border-gray-300 rounded-lg bg-gray-50">
-                        <span className="text-gray-700">MetaMask (Crypto) - Required for on-chain artworks</span>
+                        <span className="text-gray-700">
+                          {isAlgorandNetwork
+                            ? `Algorand Wallet (Pera) - Required for on-chain ${itemNameLower}s`
+                            : `MetaMask (Crypto) - Required for on-chain ${itemNameLower}s`}
+                        </span>
                       </div>
                     );
                   } else {
@@ -1646,7 +1709,7 @@ const SalePage = () => {
                         +{formatSimValue(simulationResults.buyerPlatformFee)}
                       </span>
                     </div>
-                    {!simulationResults.isPrimarySale && simulationResults.royaltyAmount > 0 && (
+                    {!isTicketItem && !simulationResults.isPrimarySale && simulationResults.royaltyAmount > 0 && (
                       <div className="text-xs text-gray-500 italic pt-1">
                         Note: Creator royalty ({simulationResults.royaltyRate}%) will be deducted from seller's amount
                       </div>
@@ -1750,7 +1813,7 @@ const SalePage = () => {
                         ? (simulationResults.buyerTotal)
                         : artwork.price;
 
-                      return `Purchase Artwork for ${formatPrice(totalAmount)} (${paymentMethod === "crypto" ? "Crypto" : "PayPal"})`;
+                      return `Purchase ${itemNameTitle} for ${formatPrice(totalAmount)} (${paymentMethod === "crypto" ? "Crypto" : "PayPal"})`;
                     })()}
                   </div>
                 )}
@@ -1758,7 +1821,7 @@ const SalePage = () => {
 
               <div className="mt-4 text-xs text-gray-500 text-center">
                 <p>
-                  By purchasing, you agree to the platform's terms and
+                  By purchasing this {itemNameLower}, you agree to the platform's terms and
                   conditions.
                 </p>
                 <p className="mt-1">
@@ -1786,8 +1849,8 @@ const SalePage = () => {
               .
             </p>
             <ul className="text-sm text-blue-700 space-y-1">
-              <li>• Ownership transfer is automatic upon payment</li>
-              <li>• Creator royalties are distributed automatically</li>
+              <li>• {isTicketItem ? "Ticket ownership transfer" : "Ownership transfer"} is automatic upon payment</li>
+              <li>• {isTicketItem ? "Applicable ticket fee rules" : "Creator royalties"} are distributed automatically</li>
               <li>• Transaction is permanently recorded</li>
               <li>• Platform fees support continued development</li>
             </ul>

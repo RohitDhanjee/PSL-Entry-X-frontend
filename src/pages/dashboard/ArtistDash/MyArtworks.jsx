@@ -9,23 +9,7 @@ import toast from 'react-hot-toast';
 import { Link, useNavigate } from 'react-router-dom';
 import { useImageProtection } from '../../../hooks/useImageProtection';
 import ProtectedImage from '../../../components/common/ProtectedImage';
-
-// Simple in-memory cache with TTL (Time To Live)
-const artworksCache = new Map();
-const CACHE_TTL = 60000; // 60 seconds cache
-
-const getCachedArtworks = (key) => {
-  const cached = artworksCache.get(key);
-  if (cached && Date.now() - cached.timestamp < CACHE_TTL) {
-    return cached.data;
-  }
-  artworksCache.delete(key);
-  return null;
-};
-
-const setCachedArtworks = (key, data) => {
-  artworksCache.set(key, { data, timestamp: Date.now() });
-};
+import { cacheService } from "../../../services/cacheService";
 
 // Image loading manager - prevents duplicate requests and limits concurrency
 const imageLoadingManager = {
@@ -322,10 +306,11 @@ const ArtworkCardItem = React.memo(({
   const formattedDate = useMemo(() => formatDate(artwork.created_at), [artwork.created_at, formatDate]);
   const formattedPriceValue = useMemo(() => formatPrice(artwork), [artwork, formatPrice]);
   const imageUrl = useMemo(() => {
-    if (!artwork.token_id) return null;
+    const artworkId = artwork._id || artwork.id || artwork.token_id;
+    if (!artworkId) return null;
     const cleanBaseUrl = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
-    return `${cleanBaseUrl}/drm/image/${artwork.token_id}`;
-  }, [artwork.token_id, baseUrl]);
+    return `${cleanBaseUrl}/artwork/${artworkId}/image`;
+  }, [artwork._id, artwork.id, artwork.token_id, baseUrl]);
   const isOnChain = useMemo(() => ArtworkStatus.isOnChainArtwork(artwork), [artwork.is_on_chain, artwork.token_id]);
   const artworkKey = useMemo(() => {
     return artwork._id || artwork.id || `artwork-${artwork.token_id}`;
@@ -730,7 +715,7 @@ const MyArtworks = () => {
 
     // Check cache first (unless forcing refresh)
     if (!forceRefresh && userIdentifier) {
-      const cached = getCachedArtworks(cacheKey);
+      const cached = cacheService.getDashboardArtworks(cacheKey);
       if (cached) {
         setArtworks(cached);
         setIsLoading(false);
@@ -825,7 +810,7 @@ const MyArtworks = () => {
         }
         console.log('✅ Final unique artworks:', uniqueArtworks.length);
         setArtworks(uniqueArtworks);
-        setCachedArtworks(cacheKey, uniqueArtworks);
+        cacheService.setDashboardArtworks(cacheKey, uniqueArtworks);
       } else {
         if (artworks.length === 0) {
           setArtworks([]);
@@ -912,7 +897,7 @@ const MyArtworks = () => {
         
         // Invalidate cache
         if (userIdentifier) {
-          artworksCache.delete(`artworks-${userIdentifier}`);
+          cacheService.invalidateAll();
         }
         
         setAddonModalOpen(false);
@@ -938,14 +923,13 @@ const MyArtworks = () => {
       return;
     }
 
+    const artworkId = artwork._id || artwork.id;
+
     try {
-      await artworksAPI.delist(artwork.token_id);
+      await artworksAPI.delist(artworkId);
       toast.success("Artwork removed from sale!");
 
-      // Invalidate cache
-      if (userIdentifier) {
-        artworksCache.delete(`artworks-${userIdentifier}`);
-      }
+        cacheService.invalidateAll();
       await fetchArtworks(true);
     } catch (error) {
       console.error("Delist error:", error);
@@ -962,8 +946,10 @@ const MyArtworks = () => {
     }
 
     setIsSubmitting(true);
+    const artworkId = selectedArtwork._id || selectedArtwork.id;
+    
     try {
-      const response = await artworksAPI.listForSale(selectedArtwork.token_id, parseFloat(resalePrice));
+      const response = await artworksAPI.listForSale(artworkId, parseFloat(resalePrice));
 
       if (response && response.success) {
         toast.success("Artwork listed for sale successfully!");
@@ -972,9 +958,7 @@ const MyArtworks = () => {
         setSelectedArtwork(null);
 
         // Invalidate cache
-        if (userIdentifier) {
-          artworksCache.delete(`artworks-${userIdentifier}`);
-        }
+        cacheService.invalidateAll();
         await fetchArtworks(true);
       } else {
         throw new Error(response?.message || "Failed to list artwork");
@@ -1209,7 +1193,7 @@ const MyArtworks = () => {
                     step="0.0001"
                     min="0"
                     required
-                    className="block w-full pl-7 pr-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
+                    className="block w-full pl-14 pr-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
                     value={resalePrice}
                     onChange={(e) => setResalePrice(e.target.value)}
                     placeholder="0.0000"
@@ -1283,7 +1267,7 @@ const MyArtworks = () => {
                 <div className="p-4 bg-gray-50 rounded-xl border border-gray-100 flex items-center gap-3">
                   <div className="w-12 h-12 rounded-lg bg-white shadow-sm border border-gray-100 overflow-hidden flex-shrink-0">
                     <img 
-                      src={`${baseUrl}/drm/image/${selectedArtwork.token_id}`} 
+                      src={`${baseUrl}/artwork/${selectedArtwork._id || selectedArtwork.id || selectedArtwork.token_id}/image`} 
                       alt="" 
                       className="w-full h-full object-cover"
                       onError={(e) => { e.target.src = 'https://via.placeholder.com/100?text=Art'; }}

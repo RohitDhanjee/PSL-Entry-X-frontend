@@ -41,6 +41,7 @@ import {
 import { useWeb3 } from "../../../context/Web3Context";
 import { useAuth } from "../../../context/AuthContext";
 import { artworksAPI } from "../../../services/api";
+import { cacheService } from "../../../services/cacheService";
 import { UserIdentifier, CurrencyConverter } from "../../../utils/currencyUtils";
 import LoadingSpinner from "../../../components/common/LoadingSpinner";
 import toast from "react-hot-toast";
@@ -75,7 +76,18 @@ const UploadArtworks = () => {
   const navigate = useNavigate();
   const { enableCrypto, enablePayPal, loading: settingsLoading } = useSettings();
 
-  const { account, sendTransaction, isCorrectNetwork, connectWallet, switchNetwork, selectedNetwork, currencySymbol, currentNetworkConfig } = useWeb3();
+  const { 
+    account, 
+    algorandAccount,
+    sendTransaction, 
+    mintAlgorandASA,
+    isCorrectNetwork, 
+    connectWallet, 
+    switchNetwork, 
+    selectedNetwork, 
+    currencySymbol, 
+    currentNetworkConfig 
+  } = useWeb3();
   const { isAuthenticated, isWalletConnected, user, connectPayPal } = useAuth();
 
   const loyaltyPercentage = [
@@ -1026,13 +1038,31 @@ const UploadArtworks = () => {
       toast.error(`Please fill all required fields: ${missingFields.join(", ")}`, { duration: 5000 });
       return;
     }
+
+    let resolvedAlgorandAccount = algorandAccount;
+
     // ✅ Check requirements based on registration method and provide helpful guidance
     if (registrationMethod === "on-chain") {
-      if (!account) {
+      if (selectedNetwork === "algorand") {
+        if (!resolvedAlgorandAccount) {
+          toast.error(
+            "Algorand wallet not connected. Please connect your Pera wallet to register on-chain.",
+            { duration: 5000 }
+          );
+
+          const connected = await connectWallet();
+          if (!connected) return;
+
+          if (typeof connected === "string") {
+            resolvedAlgorandAccount = connected;
+          }
+        }
+      } else if (!account) {
         toast.error(
           "Wallet not connected. Please connect your MetaMask wallet to register on-chain.",
           { duration: 5000 }
         );
+
         // Try to connect automatically
         const connected = await connectWallet();
         if (!connected) return;
@@ -1195,21 +1225,31 @@ const UploadArtworks = () => {
         throw new Error("PayPal approval URL not provided");
       }
 
-      // Handle on-chain registration (MetaMask flow) - NEW: Check registration_method first
+      // Handle on-chain registration (MetaMask/Pera flow) - NEW: Check registration_method first
       if (regMethod === "on-chain" || regMethod === "crypto") {
-        if (!preparation.transaction_data) {
+        if (!preparation.transaction_data && selectedNetwork !== "algorand") {
           throw new Error("Backend did not return transaction data");
         }
 
         setCurrentStep("blockchain");
 
         // Phase 2: Send blockchain transaction
-        const txToast = toast.loading("Sending transaction...");
-        const txResponse = await sendTransaction({
-          ...preparation.transaction_data,
-          from: account,
-          gas: 500000,
-        });
+        const txToast = toast.loading(`${selectedNetwork === "algorand" ? "Minting ASA on Algorand" : "Sending transaction"}...`);
+        
+        let txResponse;
+        if (selectedNetwork === "algorand") {
+          txResponse = await mintAlgorandASA({
+            title: data.title,
+            image_uri: preparation.image_uri,
+            registration_payment_leg: preparation.registration_payment_leg,
+          });
+        } else {
+          txResponse = await sendTransaction({
+            ...preparation.transaction_data,
+            from: account,
+            gas: 500000,
+          });
+        }
         toast.dismiss(txToast);
 
         // Phase 3: Confirm registration (include categories and price)
@@ -1217,7 +1257,9 @@ const UploadArtworks = () => {
         try {
           const confirmation = await artworksAPI.confirmRegistration({
             tx_hash: txResponse.hash,
-            from_address: account,
+            from_address: selectedNetwork === "algorand"
+              ? (resolvedAlgorandAccount || algorandAccount || account)
+              : account,
             metadata_uri: preparation.metadata_uri,
             image_uri: preparation.image_uri,
             image_metadata: preparation.image_metadata,
@@ -1226,6 +1268,14 @@ const UploadArtworks = () => {
             title: data.title,
             description: data.description,
             network: selectedNetwork || "wirefluid",
+            algorand_asa_id:
+              txResponse.assetIndex !== undefined && txResponse.assetIndex !== null
+                ? String(txResponse.assetIndex)
+                : null, // ✅ PASS ASA ID (JSON-safe)
+            registration_fee_microalgos:
+              selectedNetwork === "algorand"
+                ? preparation.registration_fee_microalgos ?? null
+                : null,
             categories: {
               medium: data.medium_category,
               style: isPSLTicket ? "PSL_SMART_TICKET" : data.style_category,
@@ -1253,10 +1303,11 @@ const UploadArtworks = () => {
           toast.dismiss(finalizingToast);
         }
 
-        // Success
-        setTransactionHash(txResponse.hash);
-        localStorage.removeItem('artwork_upload_draft');
         toast.success(`${isPSLTicket ? "Ticket" : "Artwork"} registered successfully!`);
+        
+        // ✅ NEW: Invalidate all caches after successful registration
+        cacheService.invalidateAll();
+        
         reset();
         setCurrentStep("complete");
       }
@@ -2018,7 +2069,7 @@ const UploadArtworks = () => {
             <ul className="text-xs text-yellow-700 mt-1 ml-4 list-disc">
               <li>Connect your MetaMask wallet</li>
               <li>Switch to {currentNetworkConfig.label}</li>
-              <li>Have {currencySymbol} for gas fees (registration fee is free, only gas required)</li>
+              <li>Have {currencySymbol} for gas fees and registration platform fee (if applicable)</li>
             </ul>
             {!isWalletConnected && (
               <button

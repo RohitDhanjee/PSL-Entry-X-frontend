@@ -21,6 +21,8 @@ import Wallets from '../pages/dashboard/ArtistDash/Wallet'
 import Settings from '../pages/dashboard/ArtistDash/Settings'
 import DashboardHome from '../pages/dashboard/ArtistDash/DashboardHome'
 import PSLTicketPortal from '../pages/dashboard/ArtistDash/PSLTicketPortal'  // PSL Hackathon
+import GateScanner from '../pages/dashboard/ArtistDash/GateScanner'  // PSL Hackathon Scanner
+
 import AdminHome from '../pages/dashboard/AdminDash/AdminHome'
 import ControlArtworks from '../pages/dashboard/AdminDash/ControlArtworks'
 import UsersManagement from '../pages/dashboard/AdminDash/UserManagement'
@@ -94,6 +96,8 @@ const AppRoutes = () => {
                         <Route path="wallet" element={<Wallets />} />
                         <Route path="settings" element={<Settings />} />
                         <Route path="psl-tickets" element={<PSLTicketPortal />} />
+                        <Route path="gate-scanner" element={<GateScanner />} />
+
                     </Route>
                     
                     {/* Admin Dashboard routes with MainLayout */}

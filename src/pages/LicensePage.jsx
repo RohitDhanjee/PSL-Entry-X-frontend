@@ -50,7 +50,16 @@ const LicensePage = () => {
   const { artworkId } = useParams();
   const tokenId = artworkId; // Legacy alias for compatibility
   const navigate = useNavigate();
-  const { account, isCorrectNetwork, sendTransaction, connectWallet, switchToSepolia } = useWeb3();
+  const { 
+    account, 
+    algorandAccount,
+    isCorrectNetwork, 
+    sendTransaction, 
+    purchaseAlgorandLicense,
+    connectWallet, 
+    switchNetwork,
+    selectedNetwork,
+  } = useWeb3();
   const { isAuthenticated, user } = useAuth();
   const { enablePayPal, enableCrypto } = useSettings();
 
@@ -67,6 +76,23 @@ const LicensePage = () => {
   const [licenseConfig, setLicenseConfig] = useState(null);
   const [paymentMethod, setPaymentMethod] = useState("crypto");
   const [platformFeeRate, setPlatformFeeRate] = useState(0.2); // Default 20%
+  const [algorandSigningPreview, setAlgorandSigningPreview] = useState(null);
+
+  const normalizeNetworkKey = (value) => {
+    const net = String(value || "").toLowerCase().trim();
+    if (["algorand", "algo", "algorand_testnet", "algorand-testnet", "algorand testnet"].includes(net)) {
+      return "algorand";
+    }
+    if (["wirefluid", "wire", "wire-fluid"].includes(net)) {
+      return "wirefluid";
+    }
+    if (["sepolia", "ethereum", "eth"].includes(net)) {
+      return "sepolia";
+    }
+    return net;
+  };
+
+  const isAlgorandNetwork = (normalizeNetworkKey(selectedNetwork || artwork?.network) === "algorand");
 
   const {
     register,
@@ -81,6 +107,72 @@ const LicensePage = () => {
   });
 
   const selectedLicenseType = watch("license_type");
+  const selectedPriceInfo = priceInfo?.prices?.[selectedLicenseType];
+
+  const formatAlgoAmount = (value) => {
+    const num = Number(value || 0);
+    if (!Number.isFinite(num)) return "0 ALGO";
+    return CurrencyConverter.formatCrypto(num, "algorand");
+  };
+
+  const algorandSummary = React.useMemo(() => {
+    const isOnChain = artwork ? ArtworkStatus.isOnChainArtwork(artwork) : false;
+    if (!isAlgorandNetwork || !isOnChain || paymentMethod !== "crypto" || !selectedPriceInfo) {
+      return null;
+    }
+
+    const fallbackLegs = [];
+    const estimatedOwnerFee = Number(selectedPriceInfo.license_fee_eth || 0);
+    const estimatedPlatformFee = Number(selectedPriceInfo.platform_fee_eth || 0);
+
+    if (estimatedOwnerFee > 0) {
+      fallbackLegs.push({
+        purpose: "owner_license_net (estimated)",
+        to: artwork?.owner_address || "Owner wallet",
+        amountAlgo: estimatedOwnerFee,
+      });
+    }
+
+    if (estimatedPlatformFee > 0) {
+      fallbackLegs.push({
+        purpose: "platform_fee (estimated)",
+        to: "Platform wallet",
+        amountAlgo: estimatedPlatformFee,
+      });
+    }
+
+    const exactLegs = Array.isArray(algorandSigningPreview?.paymentLegs)
+      ? algorandSigningPreview.paymentLegs.map((leg) => ({
+          purpose: leg.purpose || "payment",
+          to: leg.to || "receiver",
+          amountAlgo: Number(leg.amount || 0) / 1_000_000,
+        }))
+      : [];
+
+    const summaryLegs = exactLegs.length > 0 ? exactLegs : fallbackLegs;
+
+    const defaultAppArgs = [
+      "purchase_license",
+      Number(artwork?.token_id || 0),
+      selectedLicenseType,
+      36500,
+    ];
+
+    return {
+      isExact: exactLegs.length > 0,
+      appId: algorandSigningPreview?.appId || null,
+      appArgs: algorandSigningPreview?.appArgs || defaultAppArgs,
+      paymentLegs: summaryLegs,
+      totalAlgo: algorandSigningPreview?.buyerTotalAlgo || Number(selectedPriceInfo.total_amount_eth || 0),
+    };
+  }, [
+    isAlgorandNetwork,
+    artwork,
+    paymentMethod,
+    selectedPriceInfo,
+    selectedLicenseType,
+    algorandSigningPreview,
+  ]);
 
   // Get user identifier
   const userIdentifier = UserIdentifier.getUserIdentifier(user);
@@ -320,20 +412,25 @@ const LicensePage = () => {
       return;
     }
 
-    // Check wallet connection first (for crypto payments)
+    const artworkNetwork = normalizeNetworkKey(artwork?.network || selectedNetwork || "sepolia");
+    const activeNetwork = normalizeNetworkKey(selectedNetwork);
+    const isAlgorandPurchase = artworkNetwork === "algorand";
+
+    // Check wallet/network first (for crypto payments)
     if (paymentMethod === "crypto") {
-      if (!account) {
-        toast.error("Please connect your wallet to proceed with the purchase");
-        setError("Wallet not connected. Please connect your wallet to purchase this license.");
-        const connected = await connectWallet();
-        if (!connected) return;
+      if (activeNetwork !== artworkNetwork) {
+        toast.error(`Please switch to ${artworkNetwork} to proceed with the purchase`);
+        setError(`Wrong network. Please switch to ${artworkNetwork} to purchase licenses.`);
+        const switched = await switchNetwork(artworkNetwork);
+        if (!switched) return;
       }
 
-      if (!isCorrectNetwork) {
-        toast.error("Please switch to Sepolia testnet to proceed with the purchase");
-        setError("Wrong network. Please switch to Sepolia testnet to purchase licenses.");
-        const switched = await switchToSepolia();
-        if (!switched) return;
+      const hasExpectedWallet = isAlgorandPurchase ? !!algorandAccount : !!account;
+      if (!hasExpectedWallet) {
+        toast.error("Please connect your wallet to proceed with the purchase");
+        setError("Wallet not connected. Please connect your wallet to purchase this license.");
+        const connected = await connectWallet(artworkNetwork);
+        if (!connected) return;
       }
     }
 
@@ -368,7 +465,7 @@ const LicensePage = () => {
       const prepToast = toast.loading("Preparing blockchain transaction...");
 
       const licenseResponse = await licensesAPI.purchaseSimple({
-        token_id: parseInt(artwork?.token_id || 0),
+        token_id: artwork?.token_id || tokenId,
         artwork_id: artworkId,
         license_type: data.license_type,
       });
@@ -387,6 +484,20 @@ const LicensePage = () => {
 
       if (requiresBlockchain && licenseResponse.transaction_data) {
         const txData = licenseResponse.transaction_data;
+
+        if (isAlgorandPurchase) {
+          const backendLegs = Array.isArray(txData?.payment_legs) ? txData.payment_legs : [];
+          const buyerTotalMicroalgos =
+            txData?.license_breakdown?.buyer_total_microalgos ||
+            backendLegs.reduce((sum, leg) => sum + Number(leg?.amount || 0), 0);
+
+          setAlgorandSigningPreview({
+            appId: txData?.appId || null,
+            appArgs: Array.isArray(txData?.appArgs) ? txData.appArgs : [],
+            paymentLegs: backendLegs,
+            buyerTotalAlgo: Number(buyerTotalMicroalgos || 0) / 1_000_000,
+          });
+        }
 
         // Prepare transaction parameters for MetaMask
         const txParams = {
@@ -409,13 +520,18 @@ const LicensePage = () => {
           txParams.gasLimit = txData.gas;
         }
 
-        console.log("Sending REAL transaction to MetaMask:", txParams);
+        console.log(`Sending REAL transaction to ${isAlgorandPurchase ? "Pera Wallet" : "MetaMask"}:`, txParams);
 
-        // ✅ This WILL trigger MetaMask popup
-        const txResponse = await sendTransaction(txParams);
+        // ✅ This WILL trigger MetaMask or Pera Wallet popup
+        let txResponse;
+        if (isAlgorandPurchase) {
+          txResponse = await purchaseAlgorandLicense(txData);
+        } else {
+          txResponse = await sendTransaction(txParams);
+        }
 
         if (!txResponse || !txResponse.hash) {
-          throw new Error("No transaction hash received from MetaMask");
+          throw new Error("No transaction hash received from wallet");
         }
 
         setTransactionHash(txResponse.hash);
@@ -427,7 +543,7 @@ const LicensePage = () => {
         try {
           const confirmResponse = await licensesAPI.confirmPurchase({
             tx_hash: txResponse.hash,
-            token_id: parseInt(artwork?.token_id || 0),  // ✅ Keep for fallback
+            token_id: artwork?.token_id || tokenId,  // ✅ Generic identifier
             artwork_id: artworkId, // ✅ Use artworkId
             license_type: data.license_type  // ✅ Add license_type from form
           });
@@ -464,13 +580,13 @@ const LicensePage = () => {
 
       // Handle specific error cases
       if (err.code === 4001) {
-        setError("Transaction cancelled by user in MetaMask");
+        setError("Transaction cancelled by user in wallet");
       } else if (err.code === -32603) {
         setError("Transaction failed. Please check your gas settings and try again.");
       } else if (err.message?.includes("insufficient funds")) {
         setError(`Insufficient funds. Please add ${CurrencyConverter.getSymbol(artwork?.network)} to your wallet.`);
       } else if (err.message?.includes("user rejected") || err.message?.includes("denied")) {
-        setError("Transaction rejected by user in MetaMask.");
+        setError("Transaction rejected by user in wallet.");
       } else if (err.message?.includes("demo mode")) {
         setError("Blockchain service is in demo mode. Real transactions are disabled.");
       } else if (err.message?.includes("not connected")) {
@@ -621,7 +737,6 @@ const LicensePage = () => {
     );
   }
 
-  const selectedPriceInfo = priceInfo?.prices?.[selectedLicenseType];
   const expirationDate = calculateExpirationDate();
 
   return (
@@ -954,10 +1069,14 @@ const LicensePage = () => {
                           className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-800 focus:border-blue-800"
                           disabled
                         >
-                          <option value="crypto">MetaMask (Crypto)</option>
+                          <option value="crypto">
+                            {isAlgorandNetwork ? "Algorand Wallet (Pera/Kibisis)" : "MetaMask (Crypto)"}
+                          </option>
                         </select>
                         <p className="text-sm text-gray-500 mt-1">
-                          Purchase license on blockchain using MetaMask - Required for on-chain artworks
+                          {isAlgorandNetwork
+                            ? "Purchase license on Algorand using Pera/Kibisis wallet - Required for on-chain artworks"
+                            : "Purchase license on blockchain using MetaMask - Required for on-chain artworks"}
                         </p>
                       </div>
                     );
@@ -1104,6 +1223,44 @@ const LicensePage = () => {
                       </div> */}
                     </div>
                   </div>
+                </div>
+              )}
+
+              {algorandSummary && (
+                <div className="mb-6 p-4 bg-indigo-50 border border-indigo-200 rounded-lg">
+                  <h4 className="font-semibold text-indigo-900 mb-2">Signing Summary (Algorand)</h4>
+                  <p className="text-sm text-indigo-800 mb-2">
+                    License Type: <span className="font-semibold">{selectedLicenseType}</span>
+                  </p>
+                  <p className="text-xs text-indigo-700 mb-3">
+                    App Call: <span className="font-mono">purchase_license</span>
+                    {algorandSummary.appId ? ` (App ID: ${algorandSummary.appId})` : ""}
+                  </p>
+                  <p className="text-xs text-indigo-700 mb-3 break-all">
+                    App Args Preview: <span className="font-mono">[{algorandSummary.appArgs.map((arg) => String(arg)).join(", ")}]</span>
+                  </p>
+
+                  <div className="space-y-1 text-sm">
+                    {algorandSummary.paymentLegs.map((leg, idx) => (
+                      <div key={`${leg.to}-${idx}`} className="flex justify-between">
+                        <span className="text-indigo-800">
+                          {idx + 1}. {leg.purpose}
+                        </span>
+                        <span className="font-mono text-indigo-900">{formatAlgoAmount(leg.amountAlgo)}</span>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="border-t border-indigo-200 mt-3 pt-2 flex justify-between">
+                    <span className="text-sm font-semibold text-indigo-900">Total To Sign</span>
+                    <span className="font-mono font-semibold text-indigo-900">{formatAlgoAmount(algorandSummary.totalAlgo)}</span>
+                  </div>
+
+                  <p className="text-xs text-indigo-700 mt-2">
+                    {algorandSummary.isExact
+                      ? "Exact signing data loaded from backend prepare response."
+                      : "Estimated preview. Exact payment legs will be loaded from backend just before wallet signature."}
+                  </p>
                 </div>
               )}
 

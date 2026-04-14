@@ -12,14 +12,23 @@ import {
   Menu, 
   X, 
   Users,
-  Ticket
+  Ticket,
+  Scan
 } from 'lucide-react';
+import { useAuth } from '../../../context/AuthContext';
 import { BsController } from 'react-icons/bs';
+
 
 const ArtistDash = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const location = useLocation();
+  const { user } = useAuth();
   const isAdmin=window.location.href.includes('/admin')
+  
+  // Authorized PSL Issuers (Same as in UploadArtworks)
+  const AUTHORIZED_PSL_ISSUERS = ["rohitdhanjee25@gmail.com", "admin@xdrm.com"];
+  const isAuthorizedIssuer = user && AUTHORIZED_PSL_ISSUERS.includes(user.email?.toLowerCase());
+
   
 
 useEffect(() => {
@@ -65,7 +74,14 @@ useEffect(() => {
       icon: <Ticket className="h-5 w-5" />,
       badge: 'DEMO'
     },
+    ...(isAuthorizedIssuer ? [{
+      name: 'Gate Scanner',
+      path: '/dashboard/gate-scanner',
+      icon: <Scan className="h-5 w-5" />,
+      badge: 'STAFF'
+    }] : []),
     {
+
       name: 'Piracy Alerts',
       path: '/dashboard/piracy',
       icon: <AlertTriangle className="h-5 w-5" />

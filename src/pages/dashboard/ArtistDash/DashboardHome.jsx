@@ -53,7 +53,7 @@ const StatCard = React.memo(({ stat, index }) => (
         <div className={`h-2 rounded-full ${index === 0 ? 'bg-blue-500' : index === 1 ? 'bg-purple-500' : 'bg-indigo-500'} w-full`}>
           <div 
             className={`h-2 rounded-full ${index === 0 ? 'bg-blue-300' : index === 1 ? 'bg-purple-300' : 'bg-indigo-300'}`}
-            style={{ width: `${Math.min(100, (stat.value / (index === 0 ? 50 : index === 1 ? 10000 : 100)) * 100)}%` }}
+            style={{ width: `${Math.min(100, ((stat.numericValue || stat.value) / (index === 0 ? 50 : index === 1 ? 10000 : 100)) * 100)}%` }}
           ></div>
         </div>
       </div>
@@ -179,31 +179,100 @@ const DashboardHome = () => {
       }
 
       // Process transactions data
-      let totalEarnings = 0;
       let formattedEarnings = '$0';
+      let totalUsdEstimate = 0;
+      
       if (transactionsResponse.status === 'fulfilled') {
         const transactionsData = transactionsResponse.value.data || [];
-        // Optimized: Single pass reduce instead of filter + reduce
-        totalEarnings = transactionsData.reduce((sum, tx) => {
-          if (tx.transaction_type === 'ROYALTY_PAYMENT' && tx.status === 'CONFIRMED') {
-            return sum + (parseFloat(tx.value) || 0);
-          }
-          return sum;
-        }, 0);
         
-        // Format earnings based on capabilities
-        const usdEarnings = CurrencyConverter.ethToUsd(totalEarnings);
-        if (hasWallet) {
-          formattedEarnings = `${CurrencyConverter.formatCrypto(totalEarnings, selectedNetwork)} (${CurrencyConverter.formatUsd(usdEarnings)})`;
-        } else if (hasPayPal) {
-          formattedEarnings = CurrencyConverter.formatUsd(usdEarnings);
-        } else {
-          formattedEarnings = `${CurrencyConverter.formatCrypto(totalEarnings, selectedNetwork)} (${CurrencyConverter.formatUsd(usdEarnings)})`;
-        }
+        const activeSymbol = CurrencyConverter.getSymbol(selectedNetwork);
+        const earningsByCurrency = {};
+        
+        // Include SALE, ROYALTY_PAYMENT, and our new LICENSE_PAYMENT type
+        const earningTypes = ['ROYALTY_PAYMENT', 'SALE', 'LICENSE_PAYMENT'];
+        
+        transactionsData.forEach(tx => {
+          if (earningTypes.includes(tx.transaction_type) && tx.status === 'CONFIRMED') {
+            let val = parseFloat(tx.value) || 0;
+            let currency = tx.currency;
+            
+            // HEURISTIC: Handle legacy Wei/MicroAlgo values if they are in 'huge' units
+            // 2.32 ETH in Wei is 2.32 * 10^18. 1 ETH is 10^18.
+            if (val > 1000000000) { // If value is greater than 1 billion, it's likely Wei or MicroAlgos
+               if (!currency || currency === 'ETH' || currency === 'WIRE' || currency === 'sepolia') {
+                  val = val / 1000000000000000000; // Convert Wei to ETH
+               } else if (currency === 'ALGO') {
+                  val = val / 1000000; // Convert MicroAlgos to ALGO
+               }
+            }
+
+            // Fallback for older transactions
+            if (!currency) {
+              if (tx.payment_method === 'paypal') currency = 'USD';
+              else if (tx.network === 'algorand') currency = 'ALGO';
+              else if (tx.network === 'wirefluid' || tx.network === 'wire') currency = 'WIRE';
+              else if (tx.network === 'sepolia' || tx.network === 'ethereum') currency = 'ETH';
+              else currency = 'ETH'; 
+            }
+
+            // Determine if the current user is the actual earner in this transaction
+            // 1. In new/standard format: user is to_user_id or to_address
+            const isRecipient = 
+              tx.to_user_id === userIdentifier || 
+              (user?.wallet_address && tx.to_address && String(tx.to_address).toLowerCase() === String(user.wallet_address).toLowerCase());
+            
+            // 2. In legacy SALE format: user (artist) was often stored in from_user_id
+            const isLegacySeller = 
+              tx.transaction_type === 'SALE' && 
+              (tx.from_user_id === userIdentifier || (user?.wallet_address && tx.from_address && String(tx.from_address).toLowerCase() === String(user.wallet_address).toLowerCase()));
+
+            if (isRecipient || isLegacySeller) {
+              // FILTER: Only include if it matches active network's symbol OR it's USD
+              if (currency === activeSymbol || currency === 'USD') {
+                earningsByCurrency[currency] = (earningsByCurrency[currency] || 0) + val;
+                
+                // Estimate USD for progress bar
+                if (currency === 'USD') totalUsdEstimate += val;
+                else if (currency === 'ALGO') totalUsdEstimate += (val * 0.15); 
+                else totalUsdEstimate += (val * 2500);
+              } else {
+                console.log(`ℹ️ Skipping earning in ${currency} (Active: ${activeSymbol})`, tx);
+              }
+            }
+          }
+        });
+        
+        console.log('📊 Earnings breakdown:', earningsByCurrency);
+        
+        // Ensure we always have at least the active symbol and USD in the map (even if 0)
+        if (!earningsByCurrency[activeSymbol]) earningsByCurrency[activeSymbol] = 0;
+        if (!earningsByCurrency['USD']) earningsByCurrency['USD'] = 0;
+        
+        // Build formatted string for separate display (Always show active network + USD)
+        const sortedCurrencies = [activeSymbol, 'USD'];
+        // Also add any other currencies found (e.g. if ALGO transactions exist while on Sepolia)
+        Object.keys(earningsByCurrency).forEach(c => {
+          if (!sortedCurrencies.includes(c)) sortedCurrencies.push(c);
+        });
+
+        const earningsParts = sortedCurrencies
+          .filter(currency => {
+            // Always show active network and USD, hide others if they are 0
+            if (currency === activeSymbol || currency === 'USD') return true;
+            return earningsByCurrency[currency] > 0;
+          })
+          .map(currency => {
+            const amount = earningsByCurrency[currency] || 0;
+            if (currency === 'USD') return CurrencyConverter.formatUsd(amount);
+            if (currency === 'ALGO') return `${amount.toFixed(2)} ALGO`;
+            return `${amount.toFixed(4)} ${currency}`;
+          });
+        
+        formattedEarnings = earningsParts.length > 0 ? earningsParts.join(' + ') : `$0.00`;
         
         // Update earnings stat progressively
         setStats(prev => prev.map((stat, idx) => 
-          idx === 1 ? { ...stat, value: formattedEarnings, loading: false } : stat
+          idx === 1 ? { ...stat, value: formattedEarnings, numericValue: totalUsdEstimate, loading: false } : stat
         ));
       } else {
         console.error('❌ Transactions fetch failed:', transactionsResponse.reason);
@@ -222,7 +291,7 @@ const DashboardHome = () => {
       // Cache the final results using already calculated values
       const finalStats = [
         { label: 'Total Artworks Uploaded', value: totalArtworks, loading: false },
-        { label: 'Total Earning', value: formattedEarnings, loading: false },
+        { label: 'Total Earning', value: formattedEarnings, numericValue: totalUsdEstimate, loading: false },
         { label: 'Active Licenses', value: activeLicenses, loading: false }
       ];
       

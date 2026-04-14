@@ -242,6 +242,21 @@ const LicensesPage = () => {
     )}`;
   };
 
+  const getExplorerTxUrl = (license) => {
+    const txHash = license?.transaction_hash;
+    if (!txHash) return null;
+
+    const network = String(license?.network || "").toLowerCase();
+    if (network === "algorand") {
+      return `https://testnet.explorer.perawallet.app/tx/${txHash}`;
+    }
+    if (network === "wirefluid") {
+      return `https://wirefluidscan.com/tx/${txHash}`;
+    }
+
+    return `https://sepolia.etherscan.io/tx/${txHash}`;
+  };
+
   const formatDate = (dateString) => {
     if (!dateString) return "N/A";
     try {
@@ -517,8 +532,12 @@ const LicensesPage = () => {
                           <ExternalLink className="w-3 h-3 mr-1" />
                           Transaction Detail
                         </div>
+                        {(() => {
+                          const txUrl = getExplorerTxUrl(license);
+                          if (!txUrl) return null;
+                          return (
                         <a
-                          href={`https://sepolia.etherscan.io/tx/${license.transaction_hash}`}
+                          href={txUrl}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="text-xs text-blue-600 hover:text-blue-800 font-mono break-all flex items-center"
@@ -526,6 +545,8 @@ const LicensesPage = () => {
                           {license.transaction_hash.substring(0, 15)}...
                           <ExternalLink className="w-3 h-3 ml-1" />
                         </a>
+                          );
+                        })()}
                       </div>
                     )}
 

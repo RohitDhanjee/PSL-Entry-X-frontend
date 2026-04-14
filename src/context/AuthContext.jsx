@@ -342,8 +342,11 @@ export const AuthProvider = ({ children }) => {
     const linkWalletToAccount = async () => {
       const isAuth = !!token;
       const walletConnected = connected && !!account;
+      const accountStr = typeof account === 'object' ? account.address : account;
+      const userWalletStr = user?.wallet_address;
       const isWalletLinked =
-        user?.wallet_address?.toLowerCase() === account?.toLowerCase();
+        userWalletStr && accountStr && 
+        userWalletStr.toLowerCase() === accountStr.toLowerCase();
       const currentAttemptKey = `${isAuth}-${walletConnected}-${account}-${user?.wallet_address}`;
 
       if (lastAutoLinkAttempt.current === currentAttemptKey) {
@@ -564,7 +567,7 @@ export const AuthProvider = ({ children }) => {
     connected &&
     !!account &&
     !!user?.wallet_address &&
-    user.wallet_address.toLowerCase() === account.toLowerCase();
+    (typeof account === 'string' ? user.wallet_address.toLowerCase() === account.toLowerCase() : user.wallet_address.toLowerCase() === account.address?.toLowerCase());
 
   // Check PayPal connection
   useEffect(() => {

@@ -22,9 +22,17 @@ export class CurrencyConverter {
     if (net === "sepolia" || net === "ethereum" || net === "eth" || net === "mainnet") {
       return "ETH";
     }
+
+    // Algorand network aliases
+    if (net === "algorand" || net === "algo") {
+      return "ALGO";
+    }
     
     return "ETH"; // Default fallback for unknown networks
   }
+
+  static ethToUsdRate = 2700; 
+  static algoToUsdRate = 0.25; // Example rate for ALGO
 
   static ethToUsd(ethAmount) {
     return parseFloat(ethAmount) * this.ethToUsdRate;
@@ -32,6 +40,14 @@ export class CurrencyConverter {
 
   static usdToEth(usdAmount) {
     return parseFloat(usdAmount) / this.ethToUsdRate;
+  }
+
+  static algoToUsd(algoAmount) {
+    return parseFloat(algoAmount) * this.algoToUsdRate;
+  }
+
+  static usdToAlgo(usdAmount) {
+    return parseFloat(usdAmount) / this.algoToUsdRate;
   }
 
   /**
