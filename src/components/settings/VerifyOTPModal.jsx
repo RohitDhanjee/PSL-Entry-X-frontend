@@ -124,7 +124,7 @@ const VerifyOTPModal = ({ isOpen, onClose, onVerify, loading }) => {
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black bg-opacity-50 backdrop-blur-sm">
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden">
         {/* Header */}
-        <div className="bg-gradient-to-r from-purple-600 to-purple-700 p-6 text-white">
+        <div className="bg-gradient-to-r from-emerald-600 to-emerald-700 p-6 text-white">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
               <div className="p-2 bg-white bg-opacity-20 rounded-lg">
@@ -140,7 +140,7 @@ const VerifyOTPModal = ({ isOpen, onClose, onVerify, loading }) => {
               <X className="w-6 h-6" />
             </button>
           </div>
-          <p className="mt-2 text-purple-100 text-sm">
+          <p className="mt-2 text-emerald-100 text-sm">
             Enter the 6-digit code from your authenticator app
           </p>
         </div>
@@ -166,8 +166,8 @@ const VerifyOTPModal = ({ isOpen, onClose, onVerify, loading }) => {
                     error
                       ? 'border-red-500 bg-red-50'
                       : digit
-                      ? 'border-purple-600 bg-purple-50'
-                      : 'border-gray-300 hover:border-gray-400 focus:border-purple-500 focus:ring-2 focus:ring-purple-200'
+                      ? 'border-emerald-600 bg-emerald-50'
+                      : 'border-gray-300 hover:border-gray-400 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200'
                   } disabled:opacity-50 disabled:cursor-not-allowed`}
                 />
               ))}
@@ -206,7 +206,7 @@ const VerifyOTPModal = ({ isOpen, onClose, onVerify, loading }) => {
             <button
               onClick={() => handleSubmit()}
               disabled={loading || otp.some(d => !d)}
-              className="flex-1 px-4 py-3 bg-purple-600 text-white rounded-lg font-medium hover:bg-purple-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+              className="flex-1 px-4 py-3 bg-emerald-600 text-white rounded-lg font-medium hover:bg-emerald-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
             >
               {loading ? (
                 <>
@@ -226,7 +226,7 @@ const VerifyOTPModal = ({ isOpen, onClose, onVerify, loading }) => {
           <div className="text-center">
             <p className="text-xs text-gray-500">
               Lost access to your authenticator?{' '}
-              <button className="text-purple-600 hover:text-purple-700 font-medium">
+              <button className="text-emerald-600 hover:text-emerald-700 font-medium">
                 Use backup code
               </button>
             </p>

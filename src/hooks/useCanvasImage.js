@@ -24,23 +24,14 @@ export const useCanvasImage = (imageUrl) => {
         setIsLoading(true);
         setError(null);
 
-        // ✅ Use DRM image endpoint for access-controlled serving
-        // The /api/v1/drm/image/{tokenId} endpoint handles watermarking
-        // and access control server-side, so we just fetch directly.
+        // Normalize legacy singular endpoint to current plural endpoint.
         let finalImageUrl = imageUrl;
-
-        // If the URL already points to the DRM endpoint, use it as-is
-        // Otherwise, try to construct the DRM URL from token_id
-        const drmEndpointMatch = imageUrl?.match(/\/drm\/image\/(\d+)/);
-        if (!drmEndpointMatch) {
-          // Fallback: try to extract token_id from old-style URL
-          const imageEndpointMatch = imageUrl?.match(/\/artwork\/(\d+)\/image/);
-          if (imageEndpointMatch) {
-            const tokenId = imageEndpointMatch[1];
-            const baseUrl = imageUrl.split('/artwork')[0];
-            finalImageUrl = `${baseUrl}/drm/image/${tokenId}`;
-            console.log('🔒 Redirecting to DRM image endpoint');
-          }
+        const legacyEndpointMatch = imageUrl?.match(/\/ticket\/([^/]+)\/image(\?.*)?$/);
+        if (legacyEndpointMatch) {
+          const artworkId = legacyEndpointMatch[1];
+          const query = legacyEndpointMatch[2] || '';
+          const baseUrl = imageUrl.split('/ticket')[0];
+          finalImageUrl = `${baseUrl}/tickets/${artworkId}/image${query}`;
         }
 
         // Add auth token if available (for access-level detection)
@@ -50,7 +41,7 @@ export const useCanvasImage = (imageUrl) => {
           fetchHeaders['Authorization'] = `Bearer ${authToken}`;
         }
 
-        // Fetch image using the DRM endpoint
+        // Fetch image using the backend endpoint
         const response = await fetch(finalImageUrl, {
           credentials: 'omit',
           mode: 'cors',

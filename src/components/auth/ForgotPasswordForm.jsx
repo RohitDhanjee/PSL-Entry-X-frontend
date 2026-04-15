@@ -80,7 +80,7 @@ try {
     <div className="bg-white p-8 rounded-2xl shadow-lg w-full max-w-xl">
       <div className="max-w-md w-full space-y-8">
         <div>
-          <p onClick={onBack} className="flex items-center text-lg text-purple-800 hover:text-purple-700 cursor-pointer">
+          <p onClick={onBack} className="flex items-center text-lg text-emerald-700 hover:text-emerald-600 cursor-pointer">
             <ArrowLeft className="h-4 w-4 mr-1" />
             Back to Login
           </p>
@@ -121,7 +121,7 @@ try {
               />
               <Button
                 type="submit"
-                color="secondary"
+                color="success"
                 variant='contained'
                 disabled={loading}
                 fullWidth
@@ -161,7 +161,7 @@ try {
               />
               <Button
                 type="submit"
-                color="secondary"
+                color="success"
                 variant='contained'
                 disabled={loading}
                 fullWidth

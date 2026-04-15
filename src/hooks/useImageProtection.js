@@ -5,10 +5,10 @@ import axios from 'axios';
 const API_BASE = import.meta.env.VITE_BASE_URL_BACKEND || '';
 
 /**
- * Custom hook to protect artwork images from right-click, drag, keyboard shortcuts,
+ * Custom hook to protect ticket images from right-click, drag, keyboard shortcuts,
  * tab switching (blur canvas), and screenshot attempts.
  * @param {boolean} enabled - Enable/disable protection (default: true)
- * @param {number} tokenId - Optional artwork token ID for logging screenshot attempts
+ * @param {number} tokenId - Optional ticket token ID for logging screenshot attempts
  */
 export const useImageProtection = (enabled = true, tokenId = null) => {
   useEffect(() => {
@@ -24,7 +24,7 @@ export const useImageProtection = (enabled = true, tokenId = null) => {
       // Block right-click on images and image containers
       if (e.target.tagName === 'IMG' || e.target.closest('.image-container')) {
         e.preventDefault();
-        toast.error('Right-click is disabled to protect artwork', {
+        toast.error('Right-click is disabled to protect ticket', {
           duration: 2000,
           icon: '🔒',
         });
@@ -134,7 +134,7 @@ export const useImageProtection = (enabled = true, tokenId = null) => {
       // Block Ctrl+S (Save Page)
       if (e.ctrlKey && e.key === 's') {
         e.preventDefault();
-        toast.error('Saving is disabled to protect artwork', {
+        toast.error('Saving is disabled to protect ticket', {
           duration: 2000,
           icon: '🔒',
         });
@@ -144,7 +144,7 @@ export const useImageProtection = (enabled = true, tokenId = null) => {
       // Block Ctrl+P (Print)
       if (e.ctrlKey && e.key === 'p') {
         e.preventDefault();
-        toast.error('Printing is disabled to protect artwork', {
+        toast.error('Printing is disabled to protect ticket', {
           duration: 2000,
           icon: '🔒',
         });
@@ -154,7 +154,7 @@ export const useImageProtection = (enabled = true, tokenId = null) => {
       // Block Ctrl+Shift+S (Save As)
       if (e.ctrlKey && e.shiftKey && (e.key === 's' || e.key === 'S')) {
         e.preventDefault();
-        toast.error('Save As is disabled to protect artwork', {
+        toast.error('Save As is disabled to protect ticket', {
           duration: 2000,
           icon: '🔒',
         });

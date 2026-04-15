@@ -21,7 +21,6 @@ const WalletButton = () => {
     connectWallet: web3ConnectWallet,
     disconnectWallet,
     isCorrectNetwork,
-    switchToSepolia,
     refreshBalance,
     currencySymbol,
   } = useWeb3();

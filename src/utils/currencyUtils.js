@@ -4,11 +4,11 @@ export class CurrencyConverter {
 
   /**
    * Get the native currency symbol for a network
-   * @param {string} network - Network key (e.g., 'wirefluid', 'sepolia')
-   * @returns {string} - Currency symbol (e.g., 'WIRE', 'ETH')
+   * @param {string} network - Network key (wirefluid aliases are supported)
+   * @returns {string} - Currency symbol (WIRE)
    */
   static getSymbol(network) {
-    if (!network) return "ETH";
+    if (!network) return "WIRE";
     
     // Normalize network string
     const net = String(network).toLowerCase().trim();
@@ -17,22 +17,12 @@ export class CurrencyConverter {
     if (net === "wirefluid" || net === "wire" || net === "wire-fluid") {
       return "WIRE";
     }
-    
-    // Ethereum network aliases
-    if (net === "sepolia" || net === "ethereum" || net === "eth" || net === "mainnet") {
-      return "ETH";
-    }
 
-    // Algorand network aliases
-    if (net === "algorand" || net === "algo") {
-      return "ALGO";
-    }
-    
-    return "ETH"; // Default fallback for unknown networks
+    return "WIRE";
   }
 
   static ethToUsdRate = 2700; 
-  static algoToUsdRate = 0.25; // Example rate for ALGO
+  static algoToUsdRate = 0.25; // retained for backward compatibility in legacy UI
 
   static ethToUsd(ethAmount) {
     return parseFloat(ethAmount) * this.ethToUsdRate;
@@ -56,7 +46,7 @@ export class CurrencyConverter {
    * @param {string} network - Optional network key for symbol resolution
    * @returns {string} - Formatted string (e.g., "0.5 WIRE")
    */
-  static formatCrypto(amount, network = "sepolia") {
+  static formatCrypto(amount, network = "wirefluid") {
     const numAmount = parseFloat(amount);
     const symbol = this.getSymbol(network);
 
@@ -79,7 +69,7 @@ export class CurrencyConverter {
   }
 
   // Alias for backward compatibility
-  static formatEth(ethAmount, network = "sepolia") {
+  static formatEth(ethAmount, network = "wirefluid") {
     return this.formatCrypto(ethAmount, network);
   }
 
@@ -87,7 +77,7 @@ export class CurrencyConverter {
     return `$${parseFloat(usdAmount).toFixed(2)}`;
   }
 
-  static formatDual(amount, network = "sepolia") {
+  static formatDual(amount, network = "wirefluid") {
     const usdAmount = this.ethToUsd(amount);
     return `${this.formatCrypto(amount, network)} (${this.formatUsd(usdAmount)})`;
   }
@@ -221,18 +211,18 @@ export class UserIdentifier {
   }
 }
 
-// Artwork status utilities
+// Ticket status utilities
 export class ArtworkStatus {
   /**
-   * Check if artwork is registered on blockchain
-   * @param {Object} artwork - Artwork object
-   * @returns {boolean} - True if artwork is on-chain
+   * Check if ticket is registered on blockchain
+   * @param {Object} ticket - Ticket object
+   * @returns {boolean} - True if ticket is on-chain
    */
-  static isOnChainArtwork(artwork) {
-    if (!artwork) return false;
+  static isOnChainArtwork(ticket) {
+    if (!ticket) return false;
 
     // NEW: Check registration_method field (preferred method)
-    const registrationMethod = artwork.registration_method;
+    const registrationMethod = ticket.registration_method;
     if (registrationMethod === "on-chain") {
       return true;
     }
@@ -241,21 +231,21 @@ export class ArtworkStatus {
     }
 
     // NEW: Check is_on_chain field (preferred method)
-    if (artwork.is_on_chain !== undefined && artwork.is_on_chain !== null) {
-      return artwork.is_on_chain === true;
+    if (ticket.is_on_chain !== undefined && ticket.is_on_chain !== null) {
+      return ticket.is_on_chain === true;
     }
 
     // Backward compatibility: Check old fields
-    const paymentMethod = artwork.payment_method;
-    const isVirtualToken = artwork.is_virtual_token;
+    const paymentMethod = ticket.payment_method;
+    const isVirtualToken = ticket.is_virtual_token;
 
     // If has payment_method or is_virtual_token, use those
     if (paymentMethod === "paypal" || isVirtualToken === true) {
       return false; // Off-chain
     }
 
-    // If has creator_address, assume on-chain (legacy artworks)
-    if (artwork.creator_address) {
+    // If has creator_address, assume on-chain (legacy tickets)
+    if (ticket.creator_address) {
       return true;
     }
 
@@ -264,35 +254,35 @@ export class ArtworkStatus {
   }
 
   /**
-   * Check if artwork is registered off-chain
-   * @param {Object} artwork - Artwork object
-   * @returns {boolean} - True if artwork is off-chain
+   * Check if ticket is registered off-chain
+   * @param {Object} ticket - Ticket object
+   * @returns {boolean} - True if ticket is off-chain
    */
-  static isOffChainArtwork(artwork) {
-    return !this.isOnChainArtwork(artwork);
+  static isOffChainArtwork(ticket) {
+    return !this.isOnChainArtwork(ticket);
   }
 
   /**
-   * Get registration method of artwork
-   * @param {Object} artwork - Artwork object
+   * Get registration method of ticket
+   * @param {Object} ticket - Ticket object
    * @returns {string} - "on-chain" or "off-chain"
    */
-  static getRegistrationMethod(artwork) {
-    if (!artwork) return "on-chain";
+  static getRegistrationMethod(ticket) {
+    if (!ticket) return "on-chain";
 
     // NEW: Check registration_method field (preferred method)
-    if (artwork.registration_method) {
-      return artwork.registration_method;
+    if (ticket.registration_method) {
+      return ticket.registration_method;
     }
 
     // Derive from is_on_chain
-    if (artwork.is_on_chain !== undefined) {
-      return artwork.is_on_chain ? "on-chain" : "off-chain";
+    if (ticket.is_on_chain !== undefined) {
+      return ticket.is_on_chain ? "on-chain" : "off-chain";
     }
 
     // Backward compatibility: Check old fields
-    const paymentMethod = artwork.payment_method;
-    const isVirtualToken = artwork.is_virtual_token;
+    const paymentMethod = ticket.payment_method;
+    const isVirtualToken = ticket.is_virtual_token;
 
     if (paymentMethod === "paypal" || isVirtualToken === true) {
       return "off-chain";
@@ -303,12 +293,12 @@ export class ArtworkStatus {
   }
 
   /**
-   * Get display label for artwork registration status
-   * @param {Object} artwork - Artwork object
+   * Get display label for ticket registration status
+   * @param {Object} ticket - Ticket object
    * @returns {string} - Display label
    */
-  static getRegistrationLabel(artwork) {
-    const method = this.getRegistrationMethod(artwork);
+  static getRegistrationLabel(ticket) {
+    const method = this.getRegistrationMethod(ticket);
     return method === "on-chain" ? "Registered on-chain" : "Registered off-chain";
   }
 }

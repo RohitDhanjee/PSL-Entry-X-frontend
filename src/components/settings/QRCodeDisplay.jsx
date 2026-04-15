@@ -17,8 +17,8 @@ const QRCodeDisplay = ({ qrCode }) => {
     <div className="space-y-4">
       {/* Instructions */}
       <div className="text-center">
-        <div className="inline-flex items-center justify-center w-12 h-12 bg-purple-100 rounded-full mb-3">
-          <Smartphone className="w-6 h-6 text-purple-600" />
+        <div className="inline-flex items-center justify-center w-12 h-12 bg-emerald-100 rounded-full mb-3">
+          <Smartphone className="w-6 h-6 text-emerald-600" />
         </div>
         <h3 className="text-lg font-semibold text-gray-900 mb-2">
           Scan with your authenticator app
@@ -39,10 +39,10 @@ const QRCodeDisplay = ({ qrCode }) => {
           />
           
           {/* Corner decorations for visual appeal */}
-          <div className="absolute -top-2 -left-2 w-4 h-4 border-t-2 border-l-2 border-purple-600"></div>
-          <div className="absolute -top-2 -right-2 w-4 h-4 border-t-2 border-r-2 border-purple-600"></div>
-          <div className="absolute -bottom-2 -left-2 w-4 h-4 border-b-2 border-l-2 border-purple-600"></div>
-          <div className="absolute -bottom-2 -right-2 w-4 h-4 border-b-2 border-r-2 border-purple-600"></div>
+          <div className="absolute -top-2 -left-2 w-4 h-4 border-t-2 border-l-2 border-emerald-600"></div>
+          <div className="absolute -top-2 -right-2 w-4 h-4 border-t-2 border-r-2 border-emerald-600"></div>
+          <div className="absolute -bottom-2 -left-2 w-4 h-4 border-b-2 border-l-2 border-emerald-600"></div>
+          <div className="absolute -bottom-2 -right-2 w-4 h-4 border-b-2 border-r-2 border-emerald-600"></div>
         </div>
       </div>
 
@@ -76,19 +76,19 @@ const QRCodeDisplay = ({ qrCode }) => {
         <p className="text-sm font-medium text-gray-900 mb-3">How to scan:</p>
         <ol className="space-y-2 text-sm text-gray-700">
           <li className="flex gap-2">
-            <span className="font-semibold text-purple-600 min-w-[20px]">1.</span>
+            <span className="font-semibold text-emerald-600 min-w-[20px]">1.</span>
             <span>Open your authenticator app</span>
           </li>
           <li className="flex gap-2">
-            <span className="font-semibold text-purple-600 min-w-[20px]">2.</span>
+            <span className="font-semibold text-emerald-600 min-w-[20px]">2.</span>
             <span>Tap the "+" or "Add" button</span>
           </li>
           <li className="flex gap-2">
-            <span className="font-semibold text-purple-600 min-w-[20px]">3.</span>
+            <span className="font-semibold text-emerald-600 min-w-[20px]">3.</span>
             <span>Select "Scan QR Code" or "Scan Barcode"</span>
           </li>
           <li className="flex gap-2">
-            <span className="font-semibold text-purple-600 min-w-[20px]">4.</span>
+            <span className="font-semibold text-emerald-600 min-w-[20px]">4.</span>
             <span>Point your camera at the QR code above</span>
           </li>
         </ol>

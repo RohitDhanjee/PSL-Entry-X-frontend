@@ -14,8 +14,8 @@ export default function ArtworkCards({title,date,price,ipfsHash}) {
         <CardMedia
           component="img"
           height="140"
-          image="/artwork.jfif"
-          alt="artwork"
+          image="/ticket.jfif"
+          alt="ticket"
         />
         <CardContent>
           <Typography gutterBottom variant="h5" component="div">
@@ -28,7 +28,7 @@ export default function ArtworkCards({title,date,price,ipfsHash}) {
       </CardActionArea>
       <CardActions className='my-5'>
         <Button size="small" color="secondary">
-          Manage License
+          Manage Ticket
         </Button>
         <Button size="small" color="secondary" className='ms-5'>
           Download Certificate

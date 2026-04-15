@@ -3,7 +3,7 @@ import { DollarSign, ArrowRight, CreditCard, Wallet, TrendingUp, Clock, ArrowUpR
 import { Badge, Card, Button } from '@mui/material';
 import { useWeb3 } from '../../../context/Web3Context';
 import { useAuth } from '../../../context/AuthContext';
-import { transactionsAPI, artworksAPI } from '../../../services/api';
+import { transactionsAPI, ticketsAPI } from '../../../services/api';
 import { UserIdentifier, CurrencyConverter } from '../../../utils/currencyUtils';
 import LoadingSpinner from '../../../components/common/LoadingSpinner';
 import toast from 'react-hot-toast';
@@ -14,7 +14,7 @@ const Wallets = () => {
 
   const [isLoading, setIsLoading] = useState(true);
   const [transactions, setTransactions] = useState([]);
-  const [artworks, setArtworks] = useState([]);
+  const [tickets, setTickets] = useState([]);
   const [royaltyEarnings, setRoyaltyEarnings] = useState('0.0000');
   const [error, setError] = useState(null);
   const [isWithdrawing, setIsWithdrawing] = useState(false);
@@ -22,7 +22,7 @@ const Wallets = () => {
   // Get user identifier for API calls
   const userIdentifier = UserIdentifier.getUserIdentifier(user);
 
-  // Fetch transactions and artworks
+  // Fetch transactions and tickets
   useEffect(() => {
     if (!isAuthenticated || !userIdentifier) return;
 
@@ -36,7 +36,7 @@ const Wallets = () => {
         // Fetch all data in parallel
         const [txsRes, artsRes, earningsRes] = await Promise.allSettled([
           transactionsAPI.getByUser(userIdentifier),
-          artworksAPI.getByCreator(userIdentifier),
+          ticketsAPI.getByCreator(userIdentifier),
           transactionsAPI.getByUser(userIdentifier, { type: 'ROYALTY' })
         ]);
 
@@ -48,11 +48,11 @@ const Wallets = () => {
           setTransactions([]);
         }
 
-        // Handle artworks
+        // Handle tickets
         if (artsRes.status === 'fulfilled') {
-          setArtworks(artsRes.value.data || []);
+          setTickets(artsRes.value.data || []);
         } else {
-          console.warn('Artworks fetch failed:', artsRes.reason);
+          console.warn('Tickets fetch failed:', artsRes.reason);
           setArtworks([]);
         }
 
@@ -162,9 +162,9 @@ const Wallets = () => {
                   <Clock className="w-5 h-5 text-blue-600" />
                 </div>
                 <div>
-                  <p className="text-sm font-medium text-gray-500">Artworks</p>
+                  <p className="text-sm font-medium text-gray-500">Tickets</p>
                   <p className="text-xl font-semibold text-gray-900">
-                    {isLoading ? '...' : artworks.length}
+                    {isLoading ? '...' : tickets.length}
                   </p>
                 </div>
               </div>
@@ -226,7 +226,7 @@ const Wallets = () => {
                 <Clock className="w-12 h-12 text-gray-400 mx-auto mb-4" />
                 <h3 className="text-lg font-medium text-gray-900 mb-2">No transactions yet</h3>
                 <p className="text-gray-500">
-                  Once you register artworks or receive royalties, they'll appear here.
+                  Once you register tickets or receive royalties, they'll appear here.
                 </p>
               </div>
             ) : (
@@ -252,7 +252,7 @@ const Wallets = () => {
                         <div className="ml-4">
                           <p className="text-sm font-medium text-gray-900">
                             {formatTransactionType(tx.transaction_type)}
-                            {tx.metadata?.token_id && ` - Artwork #${tx.metadata.token_id}`}
+                            {tx.metadata?.token_id && ` - Ticket #${tx.metadata.token_id}`}
                           </p>
                           <p className="text-sm text-gray-500">
                             {tx.created_at ? new Date(tx.created_at).toLocaleDateString() : 'N/A'}
@@ -372,11 +372,11 @@ const Wallets = () => {
               <div className="space-y-3 text-sm text-gray-600">
                 <div className="flex items-start">
                   <TrendingUp className="w-4 h-4 text-blue-600 mt-0.5 mr-2 flex-shrink-0" />
-                  <span>Earn automatic royalties on every resale of your artwork</span>
+                  <span>Earn automatic royalties on every resale of your ticket</span>
                 </div>
                 <div className="flex items-start">
                   <DollarSign className="w-4 h-4 text-blue-600 mt-0.5 mr-2 flex-shrink-0" />
-                  <span>Set your royalty percentage when registering artwork (up to 20%)</span>
+                  <span>Set your royalty percentage when registering ticket (up to 20%)</span>
                 </div>
                 <div className="flex items-start">
                   <Clock className="w-4 h-4 text-blue-600 mt-0.5 mr-2 flex-shrink-0" />

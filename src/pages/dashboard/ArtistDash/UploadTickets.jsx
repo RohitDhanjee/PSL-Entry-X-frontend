@@ -34,23 +34,18 @@ import {
   Typography,
   MenuItem,
   Switch,
-  FormControlLabel,
   FormControl,
   Select,
 } from "@mui/material";
 import { useWeb3 } from "../../../context/Web3Context";
 import { useAuth } from "../../../context/AuthContext";
-import { artworksAPI } from "../../../services/api";
+import { ticketsAPI } from "../../../services/api";
 import { cacheService } from "../../../services/cacheService";
-import { UserIdentifier, CurrencyConverter } from "../../../utils/currencyUtils";
+import { CurrencyConverter } from "../../../utils/currencyUtils";
 import LoadingSpinner from "../../../components/common/LoadingSpinner";
 import toast from "react-hot-toast";
 import imageCompression from "browser-image-compression";
 import { useSettings } from "../../../context/SettingsContext";
-
-// Import TensorFlow.js and BlazeFace
-import * as tf from "@tensorflow/tfjs";
-import * as blazeface from "@tensorflow-models/blazeface";
 
 // REMOVED: schema is now inside the component to handle dynamic PSL validation
 
@@ -72,15 +67,14 @@ const dataURLtoFile = (dataurl, filename) => {
   }
 };
 
-const UploadArtworks = () => {
+const UploadTickets = () => {
   const navigate = useNavigate();
-  const { enableCrypto, enablePayPal, loading: settingsLoading } = useSettings();
+  const { enableCrypto, loading: settingsLoading } = useSettings();
+  const enablePayPal = false;
 
   const { 
     account, 
-    algorandAccount,
     sendTransaction, 
-    mintAlgorandASA,
     isCorrectNetwork, 
     connectWallet, 
     switchNetwork, 
@@ -88,7 +82,7 @@ const UploadArtworks = () => {
     currencySymbol, 
     currentNetworkConfig 
   } = useWeb3();
-  const { isAuthenticated, isWalletConnected, user, connectPayPal } = useAuth();
+  const { isWalletConnected } = useAuth();
 
   const loyaltyPercentage = [
     { id: 1, percentage: "5%", value: 500 },
@@ -97,20 +91,11 @@ const UploadArtworks = () => {
     { id: 4, percentage: "20%", value: 2000 },
   ];
 
-  const aiModels = [
-    { id: "openai-gpt4.1", name: "OpenAI GPT-4.1" },
-    { id: "groq-llama-3.3-70b", name: "Groq Llama-3.3 70B" },
-    { id: "groq-gpt-oss-20b", name: "Groq GPT-OSS-20B" },
-  ];
-
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [transactionHash, setTransactionHash] = useState(null);
   const [previewUrl, setPreviewUrl] = useState(null);
   const [currentStep, setCurrentStep] = useState("upload");
   const [uploadedFile, setUploadedFile] = useState(null);
-  const [selectedAIModel, setSelectedAIModel] = useState(aiModels[0].id);
-  const [blazeFaceModel, setBlazeFaceModel] = useState(null);
-  const [faceDetectionError, setFaceDetectionError] = useState(null);
   const [priceInputMode, setPriceInputMode] = useState("eth"); // "eth" or "usd"
 
   // NEW: State for categories
@@ -136,17 +121,12 @@ const UploadArtworks = () => {
   const [isChecking, setIsChecking] = useState(false);
   const [validationPassed, setValidationPassed] = useState(false);
   const [validationError, setValidationError] = useState(null);
-  const [existingArtworkDetails, setExistingArtworkDetails] = useState(null);
+  const [existingTicketDetails, setExistingTicketDetails] = useState(null);
   const [registrationMethod, setRegistrationMethod] = useState("on-chain"); // NEW: "on-chain" or "off-chain"
   const [responsibleUseAddon, setResponsibleUseAddon] = useState(false); // NEW: Addon state
   
-  // ✅ AUTHORIZED PSL ISSUERS (Frontend Check)
-  // In a real app, this should be fetched from an API or part of user profile
-  const AUTHORIZED_PSL_ISSUERS = ["rohitdhanjee25@gmail.com", "admin@xdrm.com"];
-  const isAuthorizedIssuer = user && AUTHORIZED_PSL_ISSUERS.includes(user.email?.toLowerCase());
-
-  // PSL Smart-Ticketing States (Hackathon Demo)
-  const [isPSLTicket, setIsPSLTicket] = useState(false);
+  // PSL mode is always enabled for this flow.
+  const isPSLTicket = true;
   const [pslMetadata, setPslMetadata] = useState({
     seat_number: "",
     stand: "",
@@ -164,14 +144,9 @@ const UploadArtworks = () => {
         return;
       }
 
-      if (enableCrypto && !enablePayPal) {
-        setRegistrationMethod("on-chain");
-      } else if (!enableCrypto && enablePayPal) {
-        setRegistrationMethod("off-chain");
-      }
-      // If both are enabled, keep current selection or default to "on-chain"
+      setRegistrationMethod("on-chain");
     }
-  }, [enableCrypto, enablePayPal, settingsLoading, isPSLTicket]);
+  }, [enableCrypto, settingsLoading, isPSLTicket]);
   
   // PSL Venue and Stand options
   const pslVenues = [
@@ -248,8 +223,6 @@ const UploadArtworks = () => {
     watch,
     reset,
     setValue,
-    trigger,
-    clearErrors,
   } = useForm({
     resolver: yupResolver(schema),
     defaultValues: {
@@ -262,12 +235,12 @@ const UploadArtworks = () => {
       other_style: "",
       other_subject: "",
       image: null,
-      description: "", // ✅ Ensure this is empty, not "Hand-painted artwork"
+      description: "", // ✅ Ensure this is empty, not "Hand-painted ticket"
     },
   });
   // ✅ RESTORE DRAFT: Runs once on page load
   useEffect(() => {
-    const savedDraft = localStorage.getItem('artwork_upload_draft');
+    const savedDraft = localStorage.getItem('ticket_upload_draft');
 
     if (savedDraft) {
       try {
@@ -312,7 +285,7 @@ const UploadArtworks = () => {
 
       } catch (error) {
         console.error("Failed to restore draft:", error);
-        localStorage.removeItem('artwork_upload_draft');
+        localStorage.removeItem('ticket_upload_draft');
       }
     }
   }, []);
@@ -357,7 +330,7 @@ const UploadArtworks = () => {
       };
 
       try {
-        localStorage.setItem('artwork_upload_draft', JSON.stringify(draftData));
+        localStorage.setItem('ticket_upload_draft', JSON.stringify(draftData));
       } catch (e) {
         // Handle "Quota Exceeded" if image is too massive
         console.warn("Draft too large to save automatically");
@@ -389,9 +362,9 @@ const UploadArtworks = () => {
         setCategoriesLoading({ medium: true, style: true, subject: true });
 
         const responses = await Promise.allSettled([
-          artworksAPI.getCategories("medium"),
-          artworksAPI.getCategories("style"),
-          artworksAPI.getCategories("subject"),
+          ticketsAPI.getCategories("medium"),
+          ticketsAPI.getCategories("style"),
+          ticketsAPI.getCategories("subject"),
         ]);
 
         console.log("Category API responses:", responses);
@@ -462,30 +435,9 @@ const UploadArtworks = () => {
     }
   }, [priceInputMode]); // ✅ FIXED: Only depend on priceInputMode, not priceValue
 
-  // Load TensorFlow.js and BlazeFace model
-  useEffect(() => {
-    const loadBlazeFaceModel = async () => {
-      try {
-        await tf.ready();
-        console.log("TensorFlow.js loaded successfully");
-
-        const model = await blazeface.load();
-        setBlazeFaceModel(model);
-        console.log("BlazeFace model loaded successfully");
-      } catch (error) {
-        console.error("Failed to load BlazeFace model:", error);
-        setFaceDetectionError(
-          "Face detection unavailable. Proceeding with caution."
-        );
-      }
-    };
-
-    loadBlazeFaceModel();
-  }, []);
-
   // Generate preview when image changes
   useEffect(() => {
-    if (image && image instanceof File && validationPassed) {
+    if (image && image instanceof File) {
       const reader = new FileReader();
       reader.onloadend = () => {
         setPreviewUrl(reader.result);
@@ -513,461 +465,28 @@ const UploadArtworks = () => {
     }
   };
 
-  // Check for faces using BlazeFace
-  const checkForFaces = async (imageElement) => {
-    if (!blazeFaceModel) {
-      console.warn("BlazeFace model not loaded yet");
-      return false;
-    }
-
-    try {
-      console.log("Checking for faces...");
-
-      // Convert image to tensor
-      const tensor = tf.browser.fromPixels(imageElement);
-
-      // Run face detection
-      const predictions = await blazeFaceModel.estimateFaces(tensor, false);
-
-      // Clean up tensor
-      tensor.dispose();
-
-      console.log("Face detection results:", predictions);
-
-      // Check if any faces were detected
-      if (predictions && predictions.length > 0) {
-        console.log(`Faces detected: ${predictions.length}`);
-        return true;
-      } else {
-        console.log("No faces detected");
-        return false;
-      }
-    } catch (error) {
-      console.error("Face detection error:", error);
-      setFaceDetectionError("Face detection failed. Please try again.");
-      return false; // Fail open if error occurs
-    }
-  };
-
-  // Fetch existing artwork details for duplicate
-  const fetchExistingArtworkDetails = async (artworkId) => {
-    try {
-      const response = await artworksAPI.getById(artworkId);
-      setExistingArtworkDetails(response);
-    } catch (error) {
-      console.error("Failed to fetch existing artwork details:", error);
-      // Continue without details if fetch fails
-    }
-  };
-
-  // Enhanced validation function
+  // Direct upload readiness (AI/duplicate checks removed)
   const performValidationChecks = async (file) => {
     if (!file) return;
 
-    setIsChecking(true);
+    setIsChecking(false);
     setDuplicateCheck(null);
     setAiClassification(null);
     setValidationError(null);
-    setFaceDetectionError(null);
-    setExistingArtworkDetails(null);
-    setValidationPassed(false);
-    setPreviewUrl(null);
+    setExistingTicketDetails(null);
 
-    let checksCompleted = 0;
-    const totalChecks = 3; // face, duplicate, AI
-
-    try {
-      // 1. Face detection check
-      if (blazeFaceModel) {
-        const faceCheckToast = toast.loading("Checking for human faces...");
-        try {
-          const img = new Image();
-          img.src = URL.createObjectURL(file);
-
-          await new Promise((resolve, reject) => {
-            img.onload = resolve;
-            img.onerror = reject;
-            setTimeout(() => reject(new Error("Image load timeout")), 10000);
-          });
-
-          const hasFaces = await checkForFaces(img);
-
-          if (hasFaces) {
-            toast.dismiss(faceCheckToast);
-            setValidationError(
-              "Images containing human faces are not allowed."
-            );
-            setValidationPassed(false);
-            URL.revokeObjectURL(img.src);
-            return;
-          }
-
-          toast.dismiss(faceCheckToast);
-          toast.success("✓ No human faces detected");
-          URL.revokeObjectURL(img.src);
-          checksCompleted++;
-        } catch (error) {
-          toast.dismiss(faceCheckToast);
-          console.error("Face check failed:", error);
-          setFaceDetectionError(
-            "Face check failed. Proceeding with other validations."
-          );
-          checksCompleted++;
-        }
-      } else {
-        checksCompleted++;
-      }
-
-      // 2. UPDATED: Enhanced duplicate check with better error handling
-      const duplicateToast = toast.loading("Checking for duplicates...");
-      let duplicateAttempts = 0;
-      const maxAttempts = 2;
-
-      while (duplicateAttempts < maxAttempts) {
-        try {
-          const formData = new FormData();
-          formData.append("image", file);
-
-          console.log(`Duplicate check attempt ${duplicateAttempts + 1}...`);
-          const duplicateResult = await artworksAPI.checkDuplicates(formData);
-
-          console.log("Duplicate check result:", duplicateResult);
-          setDuplicateCheck(duplicateResult);
-          toast.dismiss(duplicateToast);
-
-          if (duplicateResult.is_duplicate) {
-            // UPDATED: More specific error messages based on duplicate type
-            let errorMessage = "";
-            switch (duplicateResult.duplicate_type) {
-              case "exact":
-                errorMessage =
-                  "⚠️ Exact duplicate found - this image was already uploaded";
-                break;
-              case "perceptual":
-                errorMessage = `⚠️ Very similar image found (${(
-                  duplicateResult.similarity_score * 100
-                ).toFixed(1)}% similar)`;
-                break;
-              case "ai":
-                errorMessage = `⚠️ AI-detected similar content (${(
-                  duplicateResult.similarity_score * 100
-                ).toFixed(1)}% similar)`;
-                break;
-              default:
-                errorMessage = `Duplicate found: ${duplicateResult.message}`;
-            }
-
-            setValidationError(errorMessage);
-            setValidationPassed(false);
-
-            if (duplicateResult.existing_artwork_id) {
-              try {
-                await fetchExistingArtworkDetails(
-                  duplicateResult.existing_artwork_id
-                );
-              } catch (detailError) {
-                console.warn(
-                  "Failed to fetch existing artwork details:",
-                  detailError
-                );
-              }
-            }
-            return;
-          } else {
-            toast.success("✓ No duplicates found");
-            console.log("Duplicate check passed, incrementing checksCompleted");
-            checksCompleted++;
-            break;
-          }
-        } catch (error) {
-          duplicateAttempts++;
-          console.error(
-            `Duplicate check attempt ${duplicateAttempts} failed:`,
-            error
-          );
-
-          if (duplicateAttempts >= maxAttempts) {
-            toast.dismiss(duplicateToast);
-            toast.error("Duplicate check failed - proceeding with caution");
-            setDuplicateCheck({
-              is_duplicate: false,
-              message: `Check failed after ${maxAttempts} attempts: ${error.message}`,
-              duplicate_type: "error",
-            });
-            console.log(
-              "Duplicate check failed but allowing to proceed, incrementing checksCompleted"
-            );
-            checksCompleted++;
-            break;
-          } else {
-            console.log("Retrying duplicate check...");
-            toast.loading("Retrying duplicate check...");
-            await new Promise((resolve) => setTimeout(resolve, 2000)); // Wait 2 seconds before retry
-          }
-        }
-      }
-
-      // 3. AI classification with retry and timeout handling
-      const aiToast = toast.loading(
-        "Analyzing content with AI... (this may take up to 2 minutes)"
-      );
-      let aiAttempts = 0;
-      const maxAiAttempts = 2;
-
-      while (aiAttempts < maxAiAttempts) {
-        try {
-          const aiFormData = new FormData();
-          aiFormData.append("image", file);
-          aiFormData.append("model", selectedAIModel);
-
-          console.log(
-            `AI classification attempt ${aiAttempts + 1
-            } with model: ${selectedAIModel}...`
-          );
-
-          const aiResult = await artworksAPI.classifyAI(aiFormData);
-
-          // TEMPORARY DEBUG LOGGING
-          console.log("=== RAW AI API RESPONSE ===");
-          console.log("Full response:", aiResult);
-          console.log("is_ai_generated:", aiResult.is_ai_generated);
-          console.log("confidence:", aiResult.confidence);
-          console.log("description:", aiResult.description);
-          console.log("=== END DEBUG ===");
-
-          // NORMALIZE the response fields
-          const normalizedAiResult = {
-            ...aiResult,
-          };
-
-          setAiClassification(normalizedAiResult);
-          toast.dismiss(aiToast);
-
-          // FIXED: Match backend logic - if is_ai_generated is True, reject regardless of confidence
-          const isAIGenerated = normalizedAiResult.is_ai_generated;
-          const confidence = normalizedAiResult.confidence || 0;
-
-          console.log("AI Detection Analysis:");
-          console.log("is_ai_generated:", isAIGenerated);
-          console.log("confidence:", confidence);
-          console.log("Type of is_ai_generated:", typeof isAIGenerated);
-
-          // FIXED: If backend says it's AI-generated, trust that decision
-          // Don't apply additional confidence threshold on frontend
-          const shouldRejectAsAI = isAIGenerated === true;
-
-          console.log("Should reject as AI:", shouldRejectAsAI);
-
-          if (shouldRejectAsAI) {
-            console.log("❌ REJECTING: AI-generated content detected by backend");
-            setValidationError(
-              `AI-generated content detected: ${normalizedAiResult.description} (${(confidence * 100).toFixed(1)}% confidence)`
-            );
-            setValidationPassed(false);
-
-            // Even if rejected, offer the description
-            const descriptionToUse = normalizedAiResult.description;
-            if (descriptionToUse && descriptionToUse.trim()) {
-              setValue("description", descriptionToUse);
-              toast("AI description available for reference", {
-                icon: "ℹ️",
-                duration: 4000,
-              });
-            }
-
-            // STOP further processing
-            setIsChecking(false);
-            return;
-          } else {
-            console.log("✅ ACCEPTING: Content appears to be human-created");
-            toast.success("✓ Content appears to be human-created");
-
-            // ✅ FIXED: AUTO-FILL DESCRIPTION - Use the actual description from API
-            const apiDescription = normalizedAiResult.description;
-
-            console.log("=== DEBUG AI DESCRIPTION ===");
-            console.log("API Description:", apiDescription);
-            console.log("Description length:", apiDescription?.length);
-            console.log("Is different from fallback:", apiDescription !== "Hand-painted artwork");
-            console.log("=== END DEBUG ===");
-
-            // Only auto-fill if we have a meaningful description from API
-            if (apiDescription &&
-              apiDescription.trim() &&
-              apiDescription.length > 10 && // Ensure it's not too short
-              apiDescription !== "Hand-painted artwork") {
-
-              // Clear any existing value first to ensure it updates
-              setValue("description", "");
-
-              // Use timeout to ensure the clear happens before setting new value
-              setTimeout(() => {
-                setValue("description", apiDescription);
-                toast.success("✨ Description auto-generated based on artwork analysis");
-                console.log("✅ Successfully auto-filled description from API:", apiDescription);
-              }, 100);
-
-            } else {
-              console.warn("Not auto-filling description because:", {
-                hasDescription: !!apiDescription,
-                isNotEmpty: apiDescription?.trim()?.length > 0,
-                isLongEnough: apiDescription?.length > 10,
-                isNotFallback: apiDescription !== "Hand-painted artwork"
-              });
-            }
-
-            checksCompleted++;
-            break;
-          }
-        } catch (error) {
-          aiAttempts++;
-          console.error(
-            `AI classification attempt ${aiAttempts} failed:`,
-            error
-          );
-
-          if (
-            error.message.includes("timeout") ||
-            error.message.includes("timed out")
-          ) {
-            toast.dismiss(aiToast);
-
-            if (aiAttempts >= maxAiAttempts) {
-              toast.error(
-                "AI classification timed out - proceeding with manual review"
-              );
-              setAiClassification({
-                is_ai_generated: false,
-                description:
-                  "Classification timed out - manual review recommended",
-                confidence: 0,
-                model_used: selectedAIModel,
-              });
-              checksCompleted++;
-              break;
-            } else {
-              toast.loading(
-                "AI classification timed out, retrying with different approach..."
-              );
-              await new Promise((resolve) => setTimeout(resolve, 3000));
-            }
-          } else {
-            if (aiAttempts >= maxAiAttempts) {
-              toast.dismiss(aiToast);
-              toast.error("AI classification failed - proceeding with caution");
-              setAiClassification({
-                is_ai_generated: false,
-                description: `Classification failed: ${error.message}`,
-                confidence: 0,
-                model_used: selectedAIModel,
-              });
-              checksCompleted++;
-              break;
-            } else {
-              console.log("Retrying AI classification...");
-              await new Promise((resolve) => setTimeout(resolve, 2000));
-            }
-          }
-        }
-      }
-      // UPDATED: Final validation with better logging
-      console.log(
-        `Final validation: ${checksCompleted}/${totalChecks} checks completed`
-      );
-
-      if (checksCompleted >= 2) {
-        // At least 2 out of 3 checks passed
-        setValidationPassed(true);
-        setValidationError(null);
-
-        // Generate preview
-        const reader = new FileReader();
-        reader.onloadend = () => {
-          setPreviewUrl(reader.result);
-        };
-        reader.readAsDataURL(file);
-
-        toast.success(
-          `✓ Validation complete! (${checksCompleted}/${totalChecks} checks passed)`
-        );
-      } else {
-        setValidationError(
-          "Too many validation checks failed. Please try a different image."
-        );
-      }
-    } catch (error) {
-      toast.error(`Validation system error: ${error.message}`);
-      setValidationError(`Validation system error: ${error.message}`);
-      console.error("Validation system error:", error);
-    } finally {
-      setIsChecking(false);
-    }
-  };
-
-  // Handle PayPal connection directly
-  const handleConnectPayPalNow = async () => {
-    if (!isAuthenticated) {
-      toast.error('Please log in first to connect your PayPal account');
-      return;
-    }
-
-    try {
-      const token = localStorage.getItem('token');
-      const response = await fetch(
-        `${import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_BASE_URL_BACKEND}/paypal/onboard-seller`,
-        {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${token}`,
-            'Content-Type': 'application/json'
-          },
-          credentials: 'include'
-        }
-      );
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        let errorMessage = 'Failed to start PayPal onboarding';
-
-        try {
-          const errorData = JSON.parse(errorText);
-          errorMessage = errorData.detail || errorMessage;
-        } catch (e) {
-          errorMessage = errorText || errorMessage;
-        }
-
-        throw new Error(errorMessage);
-      }
-
-      const data = await response.json();
-
-      // Check for different possible response structures
-      if (data.onboarded || data.merchant_id) {
-        // Already onboarded
-        await connectPayPal(data.merchant_id);
-        toast.success('PayPal account already connected!');
-      } else if (data.signup_url || data.approve_url) {
-        // Start onboarding process
-        sessionStorage.setItem('paypal_onboarding', 'true');
-        // Store the current page URL to return to after PayPal onboarding
-        const returnUrl = location.pathname + location.search;
-        console.log('🔗 Storing return URL for PayPal onboarding:', returnUrl);
-        sessionStorage.setItem('paypal_return_url', returnUrl);
-        window.location.href = data.signup_url || data.approve_url;
-      } else {
-        console.log('PayPal response:', data);
-        throw new Error('Invalid response from server - no onboarding URL provided');
-      }
-    } catch (error) {
-      console.error('PayPal connection failed:', error);
-      toast.error('Failed to connect PayPal: ' + error.message);
-    }
+    setValidationPassed(true);
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      setPreviewUrl(reader.result);
+    };
+    reader.readAsDataURL(file);
+    toast.success("Ticket file uploaded. Continue to details.");
   };
 
   // Enhanced submit function with categories and price
   const onSubmit = async (data) => {
     console.log("Form submitted with data:", data);
-    console.log("Validation passed:", validationPassed);
     console.log("Registration method:", registrationMethod);
 
     if (isPSLTicket && registrationMethod !== "on-chain") {
@@ -999,7 +518,7 @@ const UploadArtworks = () => {
       missingFields.push("Price (must be greater than 0)");
     }
     
-    // Only validate artwork categories if NOT a PSL ticket
+    // Only validate ticket categories if NOT a PSL ticket
     if (!isPSLTicket) {
       if (!requiredFields.medium_category || requiredFields.medium_category === "") {
         missingFields.push("Medium Category");
@@ -1039,25 +558,9 @@ const UploadArtworks = () => {
       return;
     }
 
-    let resolvedAlgorandAccount = algorandAccount;
-
     // ✅ Check requirements based on registration method and provide helpful guidance
     if (registrationMethod === "on-chain") {
-      if (selectedNetwork === "algorand") {
-        if (!resolvedAlgorandAccount) {
-          toast.error(
-            "Algorand wallet not connected. Please connect your Pera wallet to register on-chain.",
-            { duration: 5000 }
-          );
-
-          const connected = await connectWallet();
-          if (!connected) return;
-
-          if (typeof connected === "string") {
-            resolvedAlgorandAccount = connected;
-          }
-        }
-      } else if (!account) {
+      if (!account) {
         toast.error(
           "Wallet not connected. Please connect your MetaMask wallet to register on-chain.",
           { duration: 5000 }
@@ -1077,26 +580,7 @@ const UploadArtworks = () => {
         if (!switched) return;
       }
     } else if (registrationMethod === "off-chain") {
-      // Check if user has at least one off-chain payment method
-      const availableMethods = UserIdentifier.getAvailableOffChainPaymentMethods(user);
-      if (availableMethods.length === 0) {
-        toast.error(
-          "No payment method available. Please onboard at least one payment method (PayPal, Stripe, etc.) in Settings first.",
-          { duration: 6000 }
-        );
-        // Optionally navigate to settings
-        const goToSettings = window.confirm(
-          "Would you like to go to Settings to onboard a payment method now?"
-        );
-        if (goToSettings) {
-          navigate("/dashboard/settings");
-        }
-        return;
-      }
-    }
-
-    if (!validationPassed) {
-      toast.error("Image validation failed. Cannot proceed with upload. Please go back to upload step.");
+      toast.error("Off-chain registration is no longer supported. Please use on-chain registration.", { duration: 5000 });
       return;
     }
 
@@ -1128,7 +612,6 @@ const UploadArtworks = () => {
       formData.append("medium_category", isPSLTicket ? "PSL_SMART_TICKET" : data.medium_category);
       formData.append("style_category", isPSLTicket ? "PSL_SMART_TICKET" : data.style_category);
       formData.append("subject_category", isPSLTicket ? "PSL_SMART_TICKET" : data.subject_category);
-      formData.append("ai_model", selectedAIModel);
       formData.append("responsible_use_addon", isPSLTicket ? "false" : responsibleUseAddon.toString());
       formData.append("network", currentNetworkConfig.shortLabel.toLowerCase()); // ✅ ADDED NETWORK
       formData.append("image", compressedImage, data.image.name);
@@ -1160,11 +643,11 @@ const UploadArtworks = () => {
       }
 
       // Phase 1: Register with enhanced validation
-      const prepToast = toast.loading("Processing and registering artwork...");
+      const prepToast = toast.loading("Processing and registering ticket...");
 
       let preparation;
       try {
-        preparation = await artworksAPI.registerWithImage(formData);
+        preparation = await ticketsAPI.registerWithImage(formData);
       } catch (error) {
         toast.dismiss(prepToast);
 
@@ -1175,7 +658,7 @@ const UploadArtworks = () => {
           error.response?.data?.detail?.includes("onboarding")
         ) {
           throw new Error(
-            "PayPal seller onboarding required. Please complete PayPal onboarding in Settings before registering artworks."
+            "PayPal seller onboarding required. Please complete PayPal onboarding in Settings before registering tickets."
           );
         } else if (
           error.message.includes("timeout") ||
@@ -1212,54 +695,36 @@ const UploadArtworks = () => {
         }
       }
 
-      // ✅ Handle off-chain registration (PayPal) - NEW: Check registration_method first
+      // Off-chain registration has been removed.
       const regMethod = preparation.registration_method || preparation.payment_method; // Backward compatibility
       if (regMethod === "off-chain" || regMethod === "paypal") {
-        // Direct PayPal checkout - no onboarding required
-        if (preparation.order_data?.approval_url) {
-          // Clear draft before redirecting to PayPal
-          localStorage.removeItem('artwork_upload_draft');
-          window.location.href = preparation.order_data.approval_url;
-          return;
-        }
-        throw new Error("PayPal approval URL not provided");
+        throw new Error("Off-chain/PayPal registration is no longer supported.");
       }
 
-      // Handle on-chain registration (MetaMask/Pera flow) - NEW: Check registration_method first
+      // Handle on-chain registration (MetaMask flow) - NEW: Check registration_method first
       if (regMethod === "on-chain" || regMethod === "crypto") {
-        if (!preparation.transaction_data && selectedNetwork !== "algorand") {
+        if (!preparation.transaction_data) {
           throw new Error("Backend did not return transaction data");
         }
 
         setCurrentStep("blockchain");
 
         // Phase 2: Send blockchain transaction
-        const txToast = toast.loading(`${selectedNetwork === "algorand" ? "Minting ASA on Algorand" : "Sending transaction"}...`);
-        
-        let txResponse;
-        if (selectedNetwork === "algorand") {
-          txResponse = await mintAlgorandASA({
-            title: data.title,
-            image_uri: preparation.image_uri,
-            registration_payment_leg: preparation.registration_payment_leg,
-          });
-        } else {
-          txResponse = await sendTransaction({
-            ...preparation.transaction_data,
-            from: account,
-            gas: 500000,
-          });
-        }
+        const txToast = toast.loading("Sending transaction...");
+
+        const txResponse = await sendTransaction({
+          ...preparation.transaction_data,
+          from: account,
+          gas: 500000,
+        });
         toast.dismiss(txToast);
 
         // Phase 3: Confirm registration (include categories and price)
         const finalizingToast = toast.loading("Finalizing registration...");
         try {
-          const confirmation = await artworksAPI.confirmRegistration({
+          const confirmation = await ticketsAPI.confirmRegistration({
             tx_hash: txResponse.hash,
-            from_address: selectedNetwork === "algorand"
-              ? (resolvedAlgorandAccount || algorandAccount || account)
-              : account,
+            from_address: account,
             metadata_uri: preparation.metadata_uri,
             image_uri: preparation.image_uri,
             image_metadata: preparation.image_metadata,
@@ -1268,14 +733,6 @@ const UploadArtworks = () => {
             title: data.title,
             description: data.description,
             network: selectedNetwork || "wirefluid",
-            algorand_asa_id:
-              txResponse.assetIndex !== undefined && txResponse.assetIndex !== null
-                ? String(txResponse.assetIndex)
-                : null, // ✅ PASS ASA ID (JSON-safe)
-            registration_fee_microalgos:
-              selectedNetwork === "algorand"
-                ? preparation.registration_fee_microalgos ?? null
-                : null,
             categories: {
               medium: data.medium_category,
               style: isPSLTicket ? "PSL_SMART_TICKET" : data.style_category,
@@ -1303,7 +760,7 @@ const UploadArtworks = () => {
           toast.dismiss(finalizingToast);
         }
 
-        toast.success(`${isPSLTicket ? "Ticket" : "Artwork"} registered successfully!`);
+        toast.success(`${isPSLTicket ? "Ticket" : "Ticket"} registered successfully!`);
         
         // ✅ NEW: Invalidate all caches after successful registration
         cacheService.invalidateAll();
@@ -1321,7 +778,7 @@ const UploadArtworks = () => {
         );
       } else if (error.message.includes("AI-generated content")) {
         toast.error(
-          "AI-generated content is not allowed. Please upload original artwork."
+          "AI-generated content is not allowed. Please upload original ticket."
         );
       } else if (
         error.message.includes("timeout") ||
@@ -1382,8 +839,7 @@ const UploadArtworks = () => {
     setAiClassification(null);
     setValidationPassed(false);
     setValidationError(null);
-    setFaceDetectionError(null);
-    setExistingArtworkDetails(null);
+    setExistingTicketDetails(null);
   };
 
   const handleRetryValidation = () => {
@@ -1393,18 +849,12 @@ const UploadArtworks = () => {
   };
 
   const handleUpload = async () => {
-    // ✅ Check if validation has passed (duplicate, AI, face checks)
-    if (validationPassed && uploadedFile) {
-      // ✅ Also verify form field is set (for form consistency)
+    if (uploadedFile) {
       if (!watch("image")) {
         setValue("image", uploadedFile, { shouldValidate: false });
       }
       setCurrentStep("details");
-    } else if (!validationPassed) {
-      toast.error(
-        "Please wait for validation checks to complete or fix validation issues"
-      );
-    } else if (!uploadedFile) {
+    } else {
       toast.error("Please upload an image first");
     }
   };
@@ -1466,22 +916,22 @@ const UploadArtworks = () => {
     );
   };
 
-  // Component to show existing artwork details for duplicates
-  const ExistingArtworkDetails = ({ artwork }) => {
-    if (!artwork) return null;
+  // Component to show existing ticket details for duplicates
+  const ExistingTicketDetails = ({ ticket }) => {
+    if (!ticket) return null;
 
     return (
       <div className="mt-4 p-4 bg-yellow-50 border border-yellow-200 rounded-lg">
         <h4 className="font-medium text-yellow-800 mb-2">
-          ⚠️ Similar Artwork Already Exists
+          ⚠️ Similar Ticket Already Exists
         </h4>
 
         <div className="flex flex-col sm:flex-row gap-4">
-          {artwork.image_uri && (
+          {ticket.image_uri && (
             <div className="w-32 h-32 flex-shrink-0">
               <img
-                src={artwork.image_uri}
-                alt="Existing artwork"
+                src={ticket.image_uri}
+                alt="Existing ticket"
                 className="w-full h-full object-cover rounded"
               />
             </div>
@@ -1489,22 +939,22 @@ const UploadArtworks = () => {
 
           <div className="flex-1">
             <h5 className="font-semibold text-gray-900">
-              {artwork.title || "Untitled"}
+              {ticket.title || "Untitled"}
             </h5>
-            {artwork.description && (
+            {ticket.description && (
               <p className="text-sm text-gray-600 mt-1">
-                {artwork.description}
+                {ticket.description}
               </p>
             )}
             <div className="mt-2 text-xs text-gray-500">
               <p>
-                Creator: {artwork.creator_address?.slice(0, 8)}...
-                {artwork.creator_address?.slice(-6)}
+                Creator: {ticket.creator_address?.slice(0, 8)}...
+                {ticket.creator_address?.slice(-6)}
               </p>
-              <p>Token ID: {artwork.token_id}</p>
-              {artwork.created_at && (
+              <p>Token ID: {ticket.token_id}</p>
+              {ticket.created_at && (
                 <p>
-                  Created: {new Date(artwork.created_at).toLocaleDateString()}
+                  Created: {new Date(ticket.created_at).toLocaleDateString()}
                 </p>
               )}
             </div>
@@ -1512,7 +962,7 @@ const UploadArtworks = () => {
         </div>
 
         <p className="mt-3 text-sm text-yellow-700">
-          Please upload a different, original artwork to avoid duplication.
+          Please upload a different, original ticket to avoid duplication.
         </p>
       </div>
     );
@@ -1522,7 +972,7 @@ const UploadArtworks = () => {
   const ValidationErrorDisplay = ({
     error,
     duplicateCheck,
-    existingArtwork,
+    existingTicket,
   }) => {
     if (!error) return null;
 
@@ -1547,13 +997,13 @@ const UploadArtworks = () => {
           </div>
         )}
         ;
-        {existingArtwork && (
-          <ExistingArtworkDetails artwork={existingArtwork} />
+        {existingTicket && (
+          <ExistingTicketDetails ticket={existingTicket} />
         )}
         <div className="mt-3 p-3 bg-red-100 rounded">
           <p className="text-xs text-red-600">
             <strong>Note:</strong> Uploading duplicate or AI-generated content
-            violates our platform policies. Please ensure your {isPSLTicket ? "item" : "artwork"} is
+            violates our platform policies. Please ensure your {isPSLTicket ? "item" : "ticket"} is
             original and created by you.
           </p>
         </div>
@@ -1565,7 +1015,7 @@ const UploadArtworks = () => {
     <div className="mt-6">
       <div
         className={`border-2 border-dashed rounded-lg p-8 text-center ${uploadedFile && validationPassed
-          ? "border-purple-800"
+          ? "border-emerald-700"
           : "border-gray-300 hover:border-gray-400"
           } transition-colors duration-200`}
         onDrop={handleDrop}
@@ -1577,7 +1027,7 @@ const UploadArtworks = () => {
             <div className="mt-4 flex text-sm text-gray-600 justify-center">
               <label
                 htmlFor="file-upload"
-                className="relative cursor-pointer rounded-md font-medium text-purple-800 hover:text-purple-700 focus-within:outline-none"
+                className="relative cursor-pointer rounded-md font-medium text-emerald-700 hover:text-emerald-600 focus-within:outline-none"
               >
                 <span>Upload a file</span>
                 <input
@@ -1591,8 +1041,8 @@ const UploadArtworks = () => {
               </label>
               <p className="pl-1">or drag and drop</p>
             </div>
-            <p className="text-xs text-purple-500 mt-2">
-              PNG, JPG, GIF up to 10MB (No images containing human faces)
+            <p className="text-xs text-emerald-500 mt-2">
+              PNG, JPG, GIF up to 10MB
             </p>
           </div>
         ) : (
@@ -1628,84 +1078,11 @@ const UploadArtworks = () => {
         )}
       </div>
 
-      {/* Show validation error instead of preview when validation fails */}
-      {uploadedFile && validationError && (
-        <ValidationErrorDisplay
-          error={validationError}
-          duplicateCheck={duplicateCheck}
-          existingArtwork={existingArtworkDetails}
-        />
-      )}
-
-      {/* Validation Results */}
-      {uploadedFile && !validationError && (
-        <div className="mt-6 p-4 bg-gray-50 rounded-lg">
-          <h4 className="font-medium text-gray-900 mb-2">Validation Results</h4>
-
-          {/* Face Detection Status */}
-          {faceDetectionError && (
-            <div className="flex items-center mt-2 text-sm text-yellow-600">
-              <AlertTriangle className="w-4 h-4 mr-2" />
-              <span>{faceDetectionError}</span>
-            </div>
-          )}
-
-          <ValidationStatus
-            check={duplicateCheck}
-            title="Duplicate Check"
-            type="duplicate"
-          />
-
-          <ValidationStatus
-            check={aiClassification}
-            title="AI Detection"
-            type="ai"
-          />
-
-          {isChecking && (
-            <div className="mt-2 flex items-center text-sm text-blue-600">
-              <CircularProgress size={16} className="mr-2" />
-              <span>Running validation checks...</span>
-            </div>
-          )}
-
-          {!isChecking && !validationPassed && !validationError && (
-            <button
-              type="button"
-              onClick={handleRetryValidation}
-              className="mt-2 text-sm text-purple-600 hover:text-purple-800"
-            >
-              Retry validation
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* AI Model Selection */}
-      <div className="mt-4">
-        <InputLabel htmlFor="ai-model">AI Detection Model</InputLabel>
-        <select
-          id="ai-model"
-          className="block w-full pl-3 pr-10 py-2 text-base border-gray-300 focus:outline-none focus:ring-purple-500 focus:border-purple-500 sm:text-sm rounded-md"
-          value={selectedAIModel}
-          onChange={(e) => setSelectedAIModel(e.target.value)}
-        >
-          {aiModels.map((model) => (
-            <option key={model.id} value={model.id}>
-              {model.name}
-            </option>
-          ))}
-        </select>
-        <p className="mt-1 text-xs text-gray-500">
-          Select which AI model to use for content detection
-        </p>
-      </div>
-
-      {uploadedFile && validationPassed && (
+      {uploadedFile && (
         <div className="mt-6">
           <Button
             variant="contained"
-            color="secondary"
+            color="success"
             onClick={handleUpload}
             fullWidth
             className="!font-bold"
@@ -1737,75 +1114,6 @@ const UploadArtworks = () => {
       )}
       className="mt-6 space-y-6"
     >
-      {/* PSL Ticket Toggle - Hackathon Demo (Only for Authorized Issuers) */}
-      {isAuthorizedIssuer && (
-        <div className="p-4 bg-gradient-to-r from-green-50 to-emerald-50 border border-green-200 rounded-lg">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className={`p-2 rounded-lg ${isPSLTicket ? 'bg-green-500' : 'bg-gray-300'}`}>
-                <Ticket className="w-5 h-5 text-white" />
-              </div>
-              <div>
-                <h4 className="font-medium text-gray-900">PSL Smart-Ticket</h4>
-                <p className="text-sm text-gray-500">
-                  Enable this for PSL match tickets with DRM protection
-                </p>
-              </div>
-            </div>
-            <FormControlLabel
-              control={
-                <Switch
-                  checked={isPSLTicket}
-                  onChange={(e) => {
-                    const isTicket = e.target.checked;
-                    setIsPSLTicket(isTicket);
-                    
-                    // ✅ Reset artwork-specific fields when toggling PSL mode
-                    if (isTicket) {
-                      setRegistrationMethod("on-chain");
-                      setValue("medium_category", "PSL_SMART_TICKET");
-                      setValue("style_category", "PSL_SMART_TICKET");
-                      setValue("subject_category", "PSL_SMART_TICKET");
-                      setValue("royalty_percentage", "0");
-                      setResponsibleUseAddon(false);
-                      
-                      // Clear stale validation errors for artwork fields
-                      clearErrors([
-                        "medium_category", 
-                        "style_category", 
-                        "subject_category", 
-                        "royalty_percentage"
-                      ]);
-                    } else {
-                      if (!enableCrypto && enablePayPal) {
-                        setRegistrationMethod("off-chain");
-                      }
-                      // Reset to empty for normal artwork mode
-                      setValue("medium_category", "");
-                      setValue("style_category", "");
-                      setValue("subject_category", "");
-                    }
-                  }}
-                  color="success"
-                />
-              }
-              label={isPSLTicket ? "ON" : "OFF"}
-              labelPlacement="start"
-            />
-          </div>
-          {isPSLTicket && (
-            <div className="mt-2 flex items-center gap-2">
-              <span className="inline-block px-2 py-1 bg-yellow-400 text-black text-xs font-bold rounded">
-                HACKATHON DEMO
-              </span>
-              <span className="inline-flex items-center px-2 py-1 rounded text-xs font-medium bg-green-100 text-green-800 border border-green-200">
-                <Shield className="w-3 h-3 mr-1" /> Authorized Issuer
-              </span>
-            </div>
-          )}
-        </div>
-      )}
-
       {/* PSL Metadata Fields - Show only when PSL is enabled */}
       {isPSLTicket && (
         <div className="p-4 bg-green-50 border border-green-200 rounded-lg space-y-4">
@@ -1906,14 +1214,14 @@ const UploadArtworks = () => {
       )}
 
       <div>
-        <InputLabel htmlFor="title">{isPSLTicket ? "Match Title *" : "Artwork Title *"}</InputLabel>
+        <InputLabel htmlFor="title">{isPSLTicket ? "Match Title *" : "Ticket Title *"}</InputLabel>
         <Input
           id="title"
           type="text"
           {...register("title")}
           error={!!errors.title}
           fullWidth
-          placeholder={isPSLTicket ? "e.g., Peshawar Zalmi vs Quetta Gladiators" : "Enter artwork title"}
+          placeholder={isPSLTicket ? "e.g., Peshawar Zalmi vs Quetta Gladiators" : "Enter ticket title"}
         />
         {errors.title && (
           <p className="mt-1 text-sm text-red-600">{errors.title.message}</p>
@@ -1925,11 +1233,11 @@ const UploadArtworks = () => {
         <textarea
           id="description"
           rows={4}
-          className="shadow-sm focus:ring-purple-500 focus:border-purple-500 block w-full sm:text-sm border-gray-300 rounded-md"
+          className="shadow-sm focus:ring-emerald-500 focus:border-emerald-500 block w-full sm:text-sm border-gray-300 rounded-md"
           {...register("description")}
           error={!!errors.description}
           fullWidth
-          placeholder={isPSLTicket ? "Match details, special notes, etc." : "Describe your artwork"}
+          placeholder={isPSLTicket ? "Match details, special notes, etc." : "Describe your ticket"}
         />
         {errors.description && (
           <p className="mt-1 text-sm text-red-600">
@@ -2002,7 +1310,7 @@ const UploadArtworks = () => {
                 }
                 setPriceInputMode(newMode);
               }}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-purple-500 focus:border-purple-500"
+              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-emerald-500 focus:border-emerald-500"
             >
               <option value="eth">{currencySymbol}</option>
               <option value="usd">USD</option>
@@ -2025,7 +1333,6 @@ const UploadArtworks = () => {
       <div className="mb-6">
         <InputLabel htmlFor="registration-method">Registration Method *</InputLabel>
 
-        {/* 👇 REPLACED LOGIC START */}
         {!enableCrypto && !enablePayPal ? (
           <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-md text-sm flex items-center">
             <AlertCircle className="w-4 h-4 mr-2" />
@@ -2037,24 +1344,16 @@ const UploadArtworks = () => {
             value={registrationMethod}
             onChange={(e) => setRegistrationMethod(e.target.value)}
             disabled={isPSLTicket}
-            className="block w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-purple-500 focus:border-purple-500"
+            className="block w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-emerald-500 focus:border-emerald-500"
           >
-            {enableCrypto && (
-              <option value="on-chain">On-chain (Blockchain)</option>
-            )}
-            {enablePayPal && !isPSLTicket && (
-              <option value="off-chain">Off-chain (PayPal)</option>
-            )}
+            <option value="on-chain">On-chain (Blockchain)</option>
           </select>
         )}
-        {/* 👆 REPLACED LOGIC END */}
 
         <p className="mt-1 text-xs text-gray-500">
           {isPSLTicket
             ? `PSL Smart-Tickets are restricted to on-chain registration using MetaMask on ${currentNetworkConfig.label}.`
-            : registrationMethod === "on-chain"
-            ? `Register on blockchain using MetaMask (requires ${currencySymbol} for gas fees only)`
-            : "Register off-chain with PayPal payment. You can register on blockchain later from your dashboard."}
+            : `Register on blockchain using MetaMask (requires ${currencySymbol} for gas fees only)`}
         </p>
 
         {/* ✅ Show requirements based on selected method */}
@@ -2087,28 +1386,6 @@ const UploadArtworks = () => {
           </div>
         )}
 
-        {registrationMethod === "off-chain" && !isPSLTicket && requiresOffChainMethod && (
-          <div className="mt-3 p-3 bg-yellow-50 border border-yellow-200 rounded-lg">
-            <p className="text-sm text-yellow-800 font-medium mb-1">
-              ⚠️ Payment Method Required
-            </p>
-            <p className="text-xs text-yellow-700">
-              To register off-chain, you need to onboard at least one payment method:
-            </p>
-            <ul className="text-xs text-yellow-700 mt-1 ml-4 list-disc">
-              <li>PayPal (recommended)</li>
-              <li>Stripe (coming soon)</li>
-              <li>Other payment methods (coming soon)</li>
-            </ul>
-            <button
-              onClick={handleConnectPayPalNow}
-              className="mt-2 px-3 py-1 text-xs bg-yellow-600 text-white rounded hover:bg-yellow-700"
-            >
-              <span className="text-white">Connect PayPal Now</span>
-            </button>
-          </div>
-        )}
-
         {/* ✅ Show success message when requirements are met */}
         {registrationMethod === "on-chain" && !requiresWallet && (
           <div className="mt-3 p-3 bg-green-50 border border-green-200 rounded-lg">
@@ -2117,17 +1394,6 @@ const UploadArtworks = () => {
             </p>
             <p className="text-xs text-green-700 mt-1">
               Your wallet is connected and ready. You can proceed with registration.
-            </p>
-          </div>
-        )}
-
-        {registrationMethod === "off-chain" && !isPSLTicket && !requiresOffChainMethod && (
-          <div className="mt-3 p-3 bg-green-50 border border-green-200 rounded-lg">
-            <p className="text-sm text-green-800 font-medium">
-              ✅ Ready to register off-chain
-            </p>
-            <p className="text-xs text-green-700 mt-1">
-              You have payment methods available. You can proceed with registration.
             </p>
           </div>
         )}
@@ -2140,7 +1406,7 @@ const UploadArtworks = () => {
           </InputLabel>
           <select
             id="royalty_percentage"
-            className="block w-full pl-3 pr-10 py-2 text-base border-gray-300 focus:outline-none focus:ring-purple-500 focus:border-purple-500 sm:text-sm rounded-md"
+            className="block w-full pl-3 pr-10 py-2 text-base border-gray-300 focus:outline-none focus:ring-emerald-500 focus:border-emerald-500 sm:text-sm rounded-md"
             {...register("royalty_percentage")}
           >
             {loyaltyPercentage.map((option) => (
@@ -2322,7 +1588,7 @@ const UploadArtworks = () => {
           ref={addonRef}
           className={`p-6 rounded-2xl border-2 transition-all duration-300 ${
             responsibleUseAddon 
-              ? "bg-purple-50 border-purple-200 shadow-md transform scale-[1.01]" 
+              ? "bg-emerald-50 border-emerald-200 shadow-md transform scale-[1.01]" 
               : "bg-gray-50 border-gray-100 opacity-80 hover:opacity-100"
           }`}
         >
@@ -2330,25 +1596,25 @@ const UploadArtworks = () => {
             <div className="flex-1">
               <div className="flex items-center gap-3 mb-2">
                 <div className={`p-2 rounded-lg transition-colors ${
-                  responsibleUseAddon ? "bg-purple-600 text-white" : "bg-gray-200 text-gray-500"
+                  responsibleUseAddon ? "bg-emerald-600 text-white" : "bg-gray-200 text-gray-500"
                 }`}>
                   <Shield size={20} />
                 </div>
                 <h4 className={`text-lg font-bold transition-colors ${
-                  responsibleUseAddon ? "text-purple-900" : "text-gray-700"
+                  responsibleUseAddon ? "text-emerald-900" : "text-gray-700"
                 }`}>
                   Responsible Use Addon
                 </h4>
                 {responsibleUseAddon && (
-                  <span className="bg-purple-600 text-white text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider animate-pulse">
+                  <span className="bg-emerald-600 text-white text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider animate-pulse">
                     Enabled
                   </span>
                 )}
               </div>
               <p className={`text-sm leading-relaxed transition-colors ${
-                responsibleUseAddon ? "text-purple-700" : "text-gray-500"
+                responsibleUseAddon ? "text-emerald-700" : "text-gray-500"
               }`}>
-                Allow your {isPSLTicket ? "image" : "artwork"} to be used for responsible AI training and non-commercial ethical usage. 
+                Allow your {isPSLTicket ? "image" : "ticket"} to be used for responsible AI training and non-commercial ethical usage. 
                 This helps build a safer creative ecosystem while earning you a small additional surcharge.
               </p>
             </div>
@@ -2356,7 +1622,7 @@ const UploadArtworks = () => {
               <Switch
                 checked={responsibleUseAddon}
                 onChange={(e) => setResponsibleUseAddon(e.target.checked)}
-                color="secondary"
+                color="success"
                 className="transform scale-125"
               />
               <span className="text-[10px] font-bold text-gray-400 uppercase">
@@ -2366,72 +1632,18 @@ const UploadArtworks = () => {
           </div>
           
           {responsibleUseAddon && (
-            <div className="mt-4 pt-4 border-t border-purple-100 flex items-center gap-2 text-xs text-purple-600 font-medium animate-in slide-in-from-top-2">
+            <div className="mt-4 pt-4 border-t border-emerald-100 flex items-center gap-2 text-xs text-emerald-600 font-medium animate-in slide-in-from-top-2">
               <CheckCircle size={14} />
-              Addon will be registered on the blockchain with your {isPSLTicket ? "ticket" : "artwork"}.
+              Addon will be registered on the blockchain with your {isPSLTicket ? "ticket" : "ticket"}.
             </div>
           )}
-        </div>
-      )}
-
-      {/* Validation Summary */}
-      {(duplicateCheck || aiClassification) && (
-        <div className="p-4 bg-gray-50 rounded-lg">
-          <h4 className="font-medium text-gray-900 mb-2">Validation Summary</h4>
-          <div className="space-y-2 text-sm">
-            {/* Face Detection Summary */}
-            {faceDetectionError && (
-              <div className="flex items-center text-yellow-600">
-                <AlertTriangle className="w-4 h-4 mr-2" />
-                <span>Face Detection: Warning - {faceDetectionError}</span>
-              </div>
-            )}
-
-            <div className="flex items-center">
-              {duplicateCheck?.is_duplicate ? (
-                <XCircle className="w-4 h-4 text-red-500 mr-2" />
-              ) : (
-                <CheckCircle className="w-4 h-4 text-green-500 mr-2" />
-              )}
-              <span>
-                Duplicate Check:{" "}
-                {duplicateCheck?.is_duplicate ? "Failed" : "Passed"}
-              </span>
-            </div>
-            <div className="flex items-center">
-              {aiClassification?.is_ai_generated ? (
-                <XCircle className="w-4 h-4 text-red-500 mr-2" />
-              ) : (
-                <CheckCircle className="w-4 h-4 text-green-500 mr-2" />
-              )}
-              <span>
-                AI Detection:{" "}
-                {aiClassification?.is_ai_generated ? "Failed" : "Passed"}
-              </span>
-            </div>
-            {aiClassification?.is_ai_generated && (
-              <div className="text-red-500 text-xs ml-6">
-                Confidence: {(aiClassification.confidence * 100).toFixed(1)}% -{" "}
-                {aiClassification.description}
-              </div>
-            )}
-            {duplicateCheck?.is_duplicate && (
-              <div className="text-red-500 text-xs ml-6">
-                Similarity:{" "}
-                {duplicateCheck.similarity_score
-                  ? (duplicateCheck.similarity_score * 100).toFixed(1) + "%"
-                  : "High"}{" "}
-                - {duplicateCheck.message}
-              </div>
-            )}
-          </div>
         </div>
       )}
 
       <Button
         type="submit"
         variant="contained"
-        color="secondary"
+        color="success"
         fullWidth
         className="!font-bold"
         disabled={isSubmitting}
@@ -2446,16 +1658,6 @@ const UploadArtworks = () => {
             hasImage: !!uploadedFile
           });
 
-          // ✅ Prevent form submission if validation hasn't passed
-          if (!validationPassed) {
-            e.preventDefault();
-            e.stopPropagation();
-            toast.error("Please complete image validation first. Go back to upload step.");
-            return false;
-          }
-
-          // ✅ Let React Hook Form handle form validation
-          // Don't prevent default - let the form submit naturally
           console.log("Allowing form submission...");
         }}
       >
@@ -2467,7 +1669,7 @@ const UploadArtworks = () => {
         ) : (
           isPSLTicket 
             ? `Register PSL Ticket (${registrationMethod === 'on-chain' ? 'On-chain' : 'Off-chain'})`
-            : `Register Your Artwork (${registrationMethod === 'on-chain' ? 'On-chain' : 'Off-chain'})`
+            : `Register Your Ticket (${registrationMethod === 'on-chain' ? 'On-chain' : 'Off-chain'})`
         )}
       </Button>
     </form>
@@ -2475,9 +1677,9 @@ const UploadArtworks = () => {
 
   const renderBlockchainStep = () => (
     <div className="mt-8 text-center">
-      <div className="animate-spin rounded-full h-16 w-16 border-t-2 border-b-2 border-purple-800 mx-auto"></div>
+      <div className="animate-spin rounded-full h-16 w-16 border-t-2 border-b-2 border-emerald-700 mx-auto"></div>
       <h3 className="mt-6 text-lg font-medium text-gray-900">
-        Registering your {isPSLTicket ? "ticket" : "artwork"} on blockchain
+        Registering your {isPSLTicket ? "ticket" : "ticket"} on blockchain
       </h3>
       <p className="mt-2 text-sm text-gray-500">
         This may take a few moments...
@@ -2511,7 +1713,7 @@ const UploadArtworks = () => {
         </div>
 
         <div className="text-center">
-          <div className="flex items-center justify-center w-8 h-8 mx-auto rounded-full bg-purple-100 text-purple-600">
+          <div className="flex items-center justify-center w-8 h-8 mx-auto rounded-full bg-emerald-100 text-emerald-700">
             <span className="text-sm font-bold">3</span>
           </div>
           <p className="mt-1 text-xs text-gray-500">Register</p>
@@ -2538,10 +1740,10 @@ const UploadArtworks = () => {
         </svg>
       </div>
       <h3 className="mt-6 text-lg font-medium text-gray-900">
-        {isPSLTicket ? "Ticket" : "Artwork"} has been registered!
+        {isPSLTicket ? "Ticket" : "Ticket"} has been registered!
       </h3>
       <p className="mt-2 text-sm text-gray-500">
-        Your {isPSLTicket ? "ticket" : "artwork"} is now on the blockchain and ready to be licensed
+        Your {isPSLTicket ? "ticket" : "ticket"} is now on the blockchain and ready to be licensed
       </p>
 
       {transactionHash && (
@@ -2556,7 +1758,7 @@ const UploadArtworks = () => {
               navigator.clipboard.writeText(transactionHash);
               toast.success("Transaction hash copied to clipboard");
             }}
-            className="mt-1 text-xs text-purple-600 hover:text-purple-800 flex items-center justify-center"
+            className="mt-1 text-xs text-emerald-600 hover:text-emerald-800 flex items-center justify-center"
           >
             <Copy className="w-3 h-3 mr-1" /> Copy
           </button>
@@ -2566,11 +1768,11 @@ const UploadArtworks = () => {
       <div className="mt-6 flex space-x-4">
         <Button
           variant="outlined"
-          color="secondary"
+          color="success"
           fullWidth
           onClick={() => {
             // Clear draft from localStorage
-            localStorage.removeItem('artwork_upload_draft');
+            localStorage.removeItem('ticket_upload_draft');
             setCurrentStep("upload");
             reset();
             setUploadedFile(null);
@@ -2585,12 +1787,12 @@ const UploadArtworks = () => {
         </Button>
         <Button
           variant="contained"
-          color="secondary"
+          color="success"
           fullWidth
-          onClick={() => navigate("/dashboard/artworks")}
+          onClick={() => navigate("/dashboard/psl-tickets")}
           className="!font-bold !ms-2"
         >
-          View My {isPSLTicket ? "Tickets" : "Artworks"}
+          View My {isPSLTicket ? "Tickets" : "Tickets"}
         </Button>
       </div>
     </div>
@@ -2598,23 +1800,17 @@ const UploadArtworks = () => {
 
   // ✅ Don't block access - show requirements during registration flow instead
   const requiresWallet = registrationMethod === "on-chain" && !isWalletConnected;
-  const requiresOffChainMethod = !isPSLTicket && registrationMethod === "off-chain" &&
-    UserIdentifier.getAvailableOffChainPaymentMethods(user).length === 0;
 
   return (
     <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
       <div className="mb-6">
         <h1 className="text-2xl font-bold text-gray-900">
-          {isPSLTicket ? "Upload PSL Smart-Ticket" : "Upload Artwork"}
+          {isPSLTicket ? "Upload PSL Smart-Ticket" : "Upload Ticket"}
         </h1>
         <p className="mt-1 text-sm text-gray-500">
           {isPSLTicket 
             ? "Issue a secure, DRM-protected ticket for your match or event"
             : "Register your digital creation on the blockchain to protect your ownership"}
-        </p>
-        <p className="mt-1 text-sm text-red-500">
-          *Note: Please do not upload {isPSLTicket ? "images" : "artworks"} containing human faces or
-          AI-generated content.
         </p>
       </div>
 
@@ -2624,13 +1820,13 @@ const UploadArtworks = () => {
           <nav className="flex justify-between">
             <button
               type="button"
-              className={`text-sm font-medium ${currentStep === "upload" ? "text-purple-800" : "text-gray-500"
+              className={`text-sm font-medium ${currentStep === "upload" ? "text-emerald-700" : "text-gray-500"
                 }`}
               disabled={true}
             >
               <span
                 className={`rounded-full w-8 h-8 inline-flex items-center justify-center mr-2 ${currentStep === "upload"
-                  ? "bg-purple-800 text-white"
+                  ? "bg-emerald-700 text-white"
                   : "bg-gray-200 text-gray-600"
                   }`}
               >
@@ -2641,13 +1837,13 @@ const UploadArtworks = () => {
             <div className="hidden sm:block w-10 h-0.5 self-center bg-gray-200"></div>
             <button
               type="button"
-              className={`text-sm font-medium ${currentStep === "details" ? "text-purple-800" : "text-gray-500"
+              className={`text-sm font-medium ${currentStep === "details" ? "text-emerald-700" : "text-gray-500"
                 }`}
               disabled={true}
             >
               <span
                 className={`rounded-full w-8 h-8 inline-flex items-center justify-center mr-2 ${currentStep === "details"
-                  ? "bg-purple-800 text-white"
+                  ? "bg-emerald-700 text-white"
                   : "bg-gray-200 text-gray-600"
                   }`}
               >
@@ -2659,14 +1855,14 @@ const UploadArtworks = () => {
             <button
               type="button"
               className={`text-sm font-medium ${currentStep === "blockchain" || currentStep === "complete"
-                ? "text-purple-800"
+                ? "text-emerald-700"
                 : "text-gray-500"
                 }`}
               disabled={true}
             >
               <span
                 className={`rounded-full w-8 h-8 inline-flex items-center justify-center mr-2 ${currentStep === "blockchain" || currentStep === "complete"
-                  ? "bg-purple-800 text-white"
+                  ? "bg-emerald-700 text-white"
                   : "bg-gray-200 text-gray-600"
                   }`}
               >
@@ -2688,4 +1884,4 @@ const UploadArtworks = () => {
   );
 };
 
-export default UploadArtworks;
+export default UploadTickets;

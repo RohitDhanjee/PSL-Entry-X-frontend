@@ -1,5 +1,5 @@
 /**
- * PSL Smart-Ticketing Gate Scanner
+ * PSL Entry X Gate Scanner
  * ================================
  * Scanner interface for security staff to validate dynamic QR codes.
  * 
@@ -62,9 +62,9 @@ const GateScanner = () => {
   const onScanSuccess = async (decodedText) => {
     if (status === "validating" || status === "success") return;
 
-    // Expected format: PSL-XDRM:{ticket_id}:{qr_hash}
-    if (!decodedText.startsWith("PSL-XDRM:")) {
-      handleError("❌ Invalid QR Format. Not a PSL Secure Ticket.");
+    // Expected format: PSL-ENTRY-X:{ticket_id}:{qr_hash}
+    if (!decodedText.startsWith("PSL-ENTRY-X:")) {
+      handleError("❌ Invalid QR Format. Not a PSL Entry X Secure Ticket.");
       return;
     }
 
@@ -195,7 +195,7 @@ const GateScanner = () => {
         </button>
         <div className="flex flex-col items-center">
           <h1 className="text-xl font-bold text-gray-900">Gate Scanner</h1>
-          <p className="text-xs text-green-600 font-semibold tracking-widest uppercase">PSL Smart-Entry</p>
+          <p className="text-xs text-green-600 font-semibold tracking-widest uppercase">PSL Entry X Gate</p>
         </div>
         <div className="w-10" /> {/* Spacer */}
       </div>
@@ -318,7 +318,7 @@ const GateScanner = () => {
       {/* Footer Info */}
       <div className="mt-12 text-center pb-8">
         <p className="text-[10px] text-gray-400 font-bold uppercase tracking-[0.3em]">
-          XDRM Enterprise Security • Protocol v2.4
+          PSL Entry X Security • Protocol v2.4
         </p>
       </div>
 

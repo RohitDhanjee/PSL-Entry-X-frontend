@@ -1,5 +1,5 @@
 /**
- * PSL Smart-Ticketing Portal
+ * PSL Entry X Portal
  * ==========================
  * Hackathon Demo: Dynamic QR-based stadium entry system.
  * 
@@ -16,7 +16,6 @@ import {
   QrCode,
   Shield,
   Clock,
-  RefreshCw,
   CheckCircle,
   XCircle,
   MapPin,
@@ -26,15 +25,16 @@ import {
   AlertTriangle,
   ChevronRight,
   Smartphone,
-  Send
+  Pencil,
+  Trash2,
+  X
 } from "lucide-react";
 import { useAuth } from "../../../context/AuthContext";
-import { useWeb3 } from "../../../context/Web3Context";
-import { pslAPI } from "../../../services/api";
+import { pslAPI, ticketsAPI } from "../../../services/api";
 import LoadingSpinner from "../../../components/common/LoadingSpinner";
 import toast from "react-hot-toast";
 
-const AUTHORIZED_PSL_ISSUERS = ["rohitdhanjee25@gmail.com", "admin@xdrm.com"];
+const AUTHORIZED_PSL_ISSUERS = ["rohitdhanjee25@gmail.com", "admin@pslentryx.com"];
 const API_BASE_URL = import.meta.env.VITE_BASE_URL_BACKEND || "http://localhost:8000";
 const BACKEND_ORIGIN = API_BASE_URL.replace(/\/api\/v1\/?$/, "");
 
@@ -91,6 +91,23 @@ const formatMatchTime12Hour = (matchDateTime) => {
   return `${hour12}:${minute} ${suffix}`;
 };
 
+const splitMatchDateTime = (matchDateTime) => {
+  if (!matchDateTime || typeof matchDateTime !== "string") {
+    return { matchDate: "", matchTime: "" };
+  }
+
+  const isoMatch = matchDateTime.match(/^(\d{4}-\d{2}-\d{2})[T\s](\d{2}:\d{2})/);
+  if (isoMatch) {
+    return { matchDate: isoMatch[1], matchTime: isoMatch[2] };
+  }
+
+  if (/^\d{4}-\d{2}-\d{2}$/.test(matchDateTime)) {
+    return { matchDate: matchDateTime, matchTime: "" };
+  }
+
+  return { matchDate: "", matchTime: "" };
+};
+
 const PSLTicketPortal = () => {
   const { isAuthenticated, user } = useAuth();
   const isAuthorizedIssuer = !!user?.email && AUTHORIZED_PSL_ISSUERS.includes(user.email.toLowerCase());
@@ -103,11 +120,12 @@ const PSLTicketPortal = () => {
   const [isRevealLoading, setIsRevealLoading] = useState(false);
   const [countdown, setCountdown] = useState(0);
   const [error, setError] = useState(null);
-  
-  // Transfer State
-  const [transferTicketObj, setTransferTicketObj] = useState(null);
-  const [isTransferring, setIsTransferring] = useState(false);
-  const { transferERC721Token, currentNetworkConfig, connected, connectWallet } = useWeb3();
+
+  // Resale toggle state
+  const [resaleUpdatingTicketId, setResaleUpdatingTicketId] = useState(null);
+  const [editingTicket, setEditingTicket] = useState(null);
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
+  const [deleteLoadingTicketId, setDeleteLoadingTicketId] = useState(null);
   
   // Refs for intervals
   const countdownRef = useRef(null);
@@ -231,52 +249,111 @@ const PSLTicketPortal = () => {
     setCountdown(0);
   };
 
-  // Handle Ticket Transfer
-  const handleTransfer = async (recipientWallet, resalePrice, originalPrice = 0) => {
-    if (!transferTicketObj) return;
-    
-    if (!connected) {
-      toast.error("Please connect your wallet first");
-      await connectWallet();
+  // Toggle resale visibility in Explorer
+  const handleResaleToggle = async (ticket) => {
+    if (!ticket?.ticket_id) return;
+
+    if (!ticket?.is_secondary_owner) {
+      toast.error("Resale option is only available for secondary owners.");
       return;
     }
 
-    setIsTransferring(true);
-    
+    if (ticket.is_redeemed) {
+      toast.error("Used ticket cannot be listed for resale");
+      return;
+    }
+
+    const currentPrice = Number(ticket.price || 0);
+    if (!ticket.is_for_sale && (!Number.isFinite(currentPrice) || currentPrice <= 0)) {
+      toast.error("Ticket price missing. Please set a valid price before enabling resale.");
+      return;
+    }
+
+    setResaleUpdatingTicketId(ticket.ticket_id);
     try {
-      // 1. Web3 transfer (Metamask)
-      const tokenId = transferTicketObj.token_id;
-      
-      if (tokenId === undefined || tokenId === null) {
-        toast.error("Error: This ticket has no Token ID registered on-chain.");
-        setIsTransferring(false);
-        return;
+      if (ticket.is_for_sale) {
+        await ticketsAPI.delist(ticket.ticket_id);
+        setTickets((prev) => prev.map((t) => (
+          t.ticket_id === ticket.ticket_id ? { ...t, is_for_sale: false } : t
+        )));
+        window.dispatchEvent(new CustomEvent("ticket-cache-invalidated"));
+        toast.success("Resale disabled. Ticket removed from Explorer.");
+      } else {
+        await ticketsAPI.listForSale(ticket.ticket_id, currentPrice);
+        setTickets((prev) => prev.map((t) => (
+          t.ticket_id === ticket.ticket_id ? { ...t, is_for_sale: true } : t
+        )));
+        window.dispatchEvent(new CustomEvent("ticket-cache-invalidated"));
+        toast.success("Resale enabled. Ticket is now visible on Explorer.");
+      }
+    } catch (err) {
+      console.error("Resale toggle failed:", err);
+      toast.error(err?.message || "Failed to update resale status");
+    } finally {
+      setResaleUpdatingTicketId(null);
+    }
+  };
+
+  const openEditModal = (ticket) => {
+    const split = splitMatchDateTime(ticket.match_datetime);
+    setEditingTicket({
+      ticket_id: ticket.ticket_id,
+      title: ticket.title || "",
+      match_info: ticket.match_info || "",
+      seat_number: ticket.seat_number || "",
+      stand: ticket.stand || "",
+      venue: ticket.venue || "",
+      match_date: split.matchDate,
+      match_time: split.matchTime,
+      price: ticket.price ?? "",
+    });
+  };
+
+  const handleSaveIssuerEdit = async (formData) => {
+    if (!editingTicket?.ticket_id) return;
+
+    setIsSavingEdit(true);
+    try {
+      const response = await pslAPI.updateTicket(editingTicket.ticket_id, formData);
+      const updated = response?.data;
+
+      if (updated?.ticket_id) {
+        setTickets((prev) => prev.map((t) => (
+          t.ticket_id === updated.ticket_id
+            ? { ...t, ...updated }
+            : t
+        )));
       }
 
-      const contractAddress = currentNetworkConfig.contractAddress;
-      console.log(`🚀 Starting transfer for Token #${tokenId} on ${contractAddress}`);
-      
-      const transferRes = await transferERC721Token(
-        contractAddress, 
-        recipientWallet, 
-        tokenId
-      );
-      
-      // 2. Sync with backend
-      await pslAPI.transferTicketSync(transferTicketObj.ticket_id, {
-        recipient_wallet: recipientWallet,
-        tx_hash: transferRes.transactionHash,
-        resale_price: parseFloat(resalePrice) || 0,
-        original_price: parseFloat(originalPrice) || 0
-      });
-      
-      toast.success("Ticket Transferred Successfully!");
-      setTransferTicketObj(null);
-      fetchTickets(); // Refresh
+      setEditingTicket(null);
+      toast.success("Ticket updated successfully");
     } catch (err) {
-      console.error("Transfer failed:", err);
+      console.error("Failed to update ticket:", err);
+      toast.error(err?.response?.data?.detail || "Failed to update ticket");
     } finally {
-      setIsTransferring(false);
+      setIsSavingEdit(false);
+    }
+  };
+
+  const handleIssuerDelete = async (ticket) => {
+    if (!ticket?.ticket_id) return;
+
+    const confirmed = window.confirm("Are you sure you want to delete this ticket record?");
+    if (!confirmed) return;
+
+    setDeleteLoadingTicketId(ticket.ticket_id);
+    try {
+      await pslAPI.deleteTicket(ticket.ticket_id);
+      setTickets((prev) => prev.filter((t) => t.ticket_id !== ticket.ticket_id));
+      if (editingTicket?.ticket_id === ticket.ticket_id) {
+        setEditingTicket(null);
+      }
+      toast.success("Ticket deleted successfully");
+    } catch (err) {
+      console.error("Failed to delete ticket:", err);
+      toast.error(err?.response?.data?.detail || "Failed to delete ticket");
+    } finally {
+      setDeleteLoadingTicketId(null);
     }
   };
 
@@ -324,7 +401,7 @@ const PSLTicketPortal = () => {
           <div className="p-2 bg-gradient-to-r from-green-500 to-emerald-600 rounded-lg">
             <Ticket className="w-6 h-6 text-white" />
           </div>
-          <h1 className="text-2xl md:text-3xl font-semibold tracking-tight text-slate-900">PSL Fan Hub</h1>
+          <h1 className="text-2xl md:text-3xl font-semibold tracking-tight text-slate-900">PSL Entry X Portal</h1>
           <span className="px-3 py-1 bg-amber-100 text-amber-700 text-xs font-semibold rounded-full border border-amber-200">
             DEMO
           </span>
@@ -390,8 +467,12 @@ const PSLTicketPortal = () => {
               key={ticket.ticket_id}
               ticket={ticket}
               onReveal={() => revealQR(ticket)}
-              onTransferClick={() => setTransferTicketObj(ticket)}
+              onToggleResale={() => handleResaleToggle(ticket)}
+              onEdit={() => openEditModal(ticket)}
+              onDelete={() => handleIssuerDelete(ticket)}
               isAuthorizedIssuer={isAuthorizedIssuer}
+              isResaleUpdating={resaleUpdatingTicketId === ticket.ticket_id}
+              isDeleteLoading={deleteLoadingTicketId === ticket.ticket_id}
               isLoading={isRevealLoading && selectedTicket?.ticket_id === ticket.ticket_id}
             />
           ))}
@@ -411,24 +492,40 @@ const PSLTicketPortal = () => {
         />
       )}
 
-      {/* Transfer Modal */}
-      {transferTicketObj && (
-        <TransferModal
-          ticket={transferTicketObj}
-          isOpen={!!transferTicketObj}
-          onClose={() => setTransferTicketObj(null)}
-          onTransfer={handleTransfer}
-          isTransferring={isTransferring}
+      {isAuthorizedIssuer && editingTicket && (
+        <IssuerTicketEditModal
+          ticket={editingTicket}
+          onClose={() => setEditingTicket(null)}
+          onSave={handleSaveIssuerEdit}
+          isSaving={isSavingEdit}
         />
       )}
+
     </div>
   );
 };
 
 // Ticket Card Component
-const TicketCard = ({ ticket, onReveal, onTransferClick, isLoading, isAuthorizedIssuer }) => {
+const TicketCard = ({
+  ticket,
+  onReveal,
+  onToggleResale,
+  onEdit,
+  onDelete,
+  isLoading,
+  isAuthorizedIssuer,
+  isResaleUpdating,
+  isDeleteLoading,
+}) => {
   const isRedeemed = ticket.is_redeemed;
   const isIssuerView = isAuthorizedIssuer === true;
+  const isOwnershipTransferred = Boolean(ticket.is_secondary_owner);
+  const issuerCanEdit = isIssuerView && !isRedeemed;
+  const issuerCanDelete = isIssuerView && !isRedeemed;
+  const issuerLockReason = isRedeemed
+    ? "Ticket already redeemed"
+    : "Record locked";
+  const canShowResaleToggle = !isIssuerView && !isRedeemed && Boolean(ticket.is_secondary_owner);
   const [imageFailed, setImageFailed] = useState(false);
   const normalizedImageUrl = !imageFailed
     ? normalizeTicketImageSource(ticket.image_url || ticket.metadata_uri)
@@ -507,8 +604,41 @@ const TicketCard = ({ ticket, onReveal, onTransferClick, isLoading, isAuthorized
 
         {/* Action */}
         {isIssuerView ? (
-          <div className="w-full py-3 px-4 rounded-xl font-medium bg-slate-100 text-slate-600 text-center border border-slate-200">
-            Uploaded Ticket Record
+          <div className="space-y-2">
+            <div className="w-full py-2.5 px-4 rounded-xl font-medium bg-slate-100 text-slate-600 text-center border border-slate-200">
+              Uploaded Ticket Record
+            </div>
+            {issuerCanEdit ? (
+              <div className={`grid ${issuerCanDelete ? 'grid-cols-2' : 'grid-cols-1'} gap-2`}>
+                <button
+                  onClick={onEdit}
+                  disabled={isDeleteLoading}
+                  className="w-full py-2.5 px-3 rounded-xl text-sm font-semibold border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition-colors flex items-center justify-center gap-2 disabled:opacity-60"
+                >
+                  <Pencil className="w-4 h-4" />
+                  Edit
+                </button>
+                {issuerCanDelete && (
+                  <button
+                    onClick={onDelete}
+                    disabled={isDeleteLoading}
+                    className="w-full py-2.5 px-3 rounded-xl text-sm font-semibold border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 transition-colors flex items-center justify-center gap-2 disabled:opacity-60"
+                  >
+                    {isDeleteLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+                    Delete
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="w-full rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800 text-center">
+                {issuerLockReason}
+              </div>
+            )}
+            {isOwnershipTransferred && isIssuerView && (
+              <div className="w-full rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800 text-center">
+                Ownership transferred on blockchain. Organizer can still edit or delete this record.
+              </div>
+            )}
           </div>
         ) : (
           <div className="flex flex-col gap-2 relative">
@@ -542,19 +672,195 @@ const TicketCard = ({ ticket, onReveal, onTransferClick, isLoading, isAuthorized
                 </>
               )}
             </button>
-            
-            {!isRedeemed && (
-              <button
-                onClick={onTransferClick}
-                disabled={isLoading}
-                className="w-full py-2.5 px-4 rounded-xl font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 transition-colors flex items-center justify-center gap-2"
-              >
-                <Send className="w-4 h-4" />
-                <span>Transfer / Resell</span>
-              </button>
+
+            {canShowResaleToggle && (
+              <div className="w-full rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5">
+                <button
+                  onClick={onToggleResale}
+                  disabled={isLoading || isResaleUpdating}
+                  className="w-full flex items-center justify-between gap-3 disabled:opacity-60"
+                >
+                  <div className="text-left">
+                    <p className="text-sm font-semibold text-emerald-800">Resale on Explorer</p>
+                    <p className="text-xs text-emerald-700">
+                      {ticket.is_for_sale ? "Visible for buyers" : "Hidden from buyers"}
+                    </p>
+                  </div>
+
+                  <span
+                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
+                      ticket.is_for_sale ? "bg-emerald-600" : "bg-slate-300"
+                    }`}
+                    aria-label="Toggle resale"
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                        ticket.is_for_sale ? "translate-x-6" : "translate-x-1"
+                      }`}
+                    />
+                  </span>
+                </button>
+                <p className="mt-2 text-[11px] text-emerald-700">
+                  {isResaleUpdating ? "Updating..." : "Turn on to show this ticket in Explorer for resale purchases."}
+                </p>
+              </div>
             )}
           </div>
         )}
+      </div>
+    </div>
+  );
+};
+
+const IssuerTicketEditModal = ({ ticket, onClose, onSave, isSaving }) => {
+  const [form, setForm] = useState({
+    title: ticket.title || "",
+    match_info: ticket.match_info || "",
+    seat_number: ticket.seat_number || "",
+    stand: ticket.stand || "",
+    venue: ticket.venue || "",
+    match_date: ticket.match_date || "",
+    match_time: ticket.match_time || "",
+    price: ticket.price ?? "",
+  });
+
+  const onChange = (key, value) => {
+    setForm((prev) => ({ ...prev, [key]: value }));
+  };
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    onSave({
+      title: form.title,
+      match_info: form.match_info,
+      seat_number: form.seat_number,
+      stand: form.stand,
+      venue: form.venue,
+      match_date: form.match_date,
+      match_time: form.match_time,
+      price: form.price === "" ? null : Number(form.price),
+    });
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+      <div className="w-full max-w-2xl rounded-2xl border border-slate-200 bg-white shadow-2xl">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
+          <h3 className="text-lg font-semibold text-slate-900">Edit Ticket Record</h3>
+          <button
+            onClick={onClose}
+            disabled={isSaving}
+            className="p-2 rounded-lg text-slate-500 hover:bg-slate-100"
+            aria-label="Close edit modal"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="p-6 space-y-4">
+          <div>
+            <label className="block text-sm font-medium text-slate-700 mb-1">Match Title</label>
+            <input
+              type="text"
+              value={form.title}
+              onChange={(e) => onChange("title", e.target.value)}
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+              required
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-slate-700 mb-1">Match Info</label>
+            <textarea
+              rows={3}
+              value={form.match_info}
+              onChange={(e) => onChange("match_info", e.target.value)}
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1">Seat Number</label>
+              <input
+                type="text"
+                value={form.seat_number}
+                onChange={(e) => onChange("seat_number", e.target.value)}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1">Stand / Enclosure</label>
+              <input
+                type="text"
+                value={form.stand}
+                onChange={(e) => onChange("stand", e.target.value)}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1">Venue</label>
+              <input
+                type="text"
+                value={form.venue}
+                onChange={(e) => onChange("venue", e.target.value)}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1">Match Date</label>
+              <input
+                type="date"
+                value={form.match_date}
+                onChange={(e) => onChange("match_date", e.target.value)}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1">Match Time</label>
+              <input
+                type="time"
+                value={form.match_time}
+                onChange={(e) => onChange("match_time", e.target.value)}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-slate-700 mb-1">Ticket Price</label>
+            <input
+              type="number"
+              min="0"
+              step="any"
+              value={form.price}
+              onChange={(e) => onChange("price", e.target.value)}
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+            />
+          </div>
+
+          <div className="pt-2 flex gap-3 justify-end">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={isSaving}
+              className="px-4 py-2 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isSaving}
+              className="px-4 py-2 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-60 flex items-center gap-2"
+            >
+              {isSaving && <Loader2 className="w-4 h-4 animate-spin" />}
+              Save Changes
+            </button>
+          </div>
+        </form>
       </div>
     </div>
   );
@@ -658,141 +964,6 @@ const QRRevealModal = ({
               <span className="text-white">Close</span>
             </button>
           </div>
-        </div>
-      </div>
-    </div>
-  );
-};
-
-// Transfer Modal Component
-const TransferModal = ({ ticket, isOpen, onClose, onTransfer, isTransferring }) => {
-  const [recipientWallet, setRecipientWallet] = useState("");
-  const [resalePrice, setResalePrice] = useState("");
-  const [errorStatus, setErrorStatus] = useState("");
-  
-  // Use actual price from database with a minimal fallback if data is somehow missing
-  const originalPrice = ticket.price || 0; 
-  const maxPrice = originalPrice * 1.5;
-
-  const handlePriceChange = (e) => {
-    const val = e.target.value;
-    setResalePrice(val);
-    
-    if (val && parseFloat(val) > maxPrice) {
-      setErrorStatus(`Price exceeds 150% anti-scalping cap (Max: ${maxPrice} W)`);
-    } else {
-      setErrorStatus("");
-    }
-  };
-
-  const submitTransfer = () => {
-    if (!recipientWallet.trim()) {
-      setErrorStatus("Recipient wallet is required");
-      return;
-    }
-    if (resalePrice && parseFloat(resalePrice) > maxPrice) {
-      setErrorStatus(`Price exceeds 150% anti-scalping cap`);
-      return;
-    }
-    onTransfer(recipientWallet.trim(), resalePrice, originalPrice);
-  };
-
-  if (!isOpen) return null;
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="bg-white rounded-3xl max-w-md w-full overflow-hidden shadow-2xl border border-slate-200">
-        
-        <div className="p-5 border-b border-slate-100 bg-slate-50 flex justify-between items-center">
-          <div>
-            <h2 className="text-xl font-bold flex items-center gap-2 text-slate-800">
-              <Send className="w-5 h-5 text-emerald-600" />
-              Transfer Ticket
-            </h2>
-            <p className="text-sm text-slate-500 mt-1">Send to a friend or sell safely</p>
-          </div>
-        </div>
-
-        <div className="p-6 space-y-5">
-          {/* Ticket mini info */}
-          <div className="flex gap-4 p-3 bg-slate-50 rounded-xl border border-slate-100">
-            <div className="w-16 h-16 rounded-lg bg-emerald-100 overflow-hidden flex-shrink-0">
-              {ticket.image_url ? (
-                <img src={normalizeTicketImageSource(ticket.image_url)} className="w-full h-full object-cover" alt="ticket" />
-              ) : (
-                <div className="w-full h-full flex items-center justify-center bg-emerald-500"><Ticket className="w-8 h-8 text-white" /></div>
-              )}
-            </div>
-            <div>
-              <h4 className="font-semibold text-slate-800 text-sm line-clamp-1">{ticket.title}</h4>
-              <p className="text-xs text-slate-500 mt-1">Seat {ticket.seat_number} - {ticket.stand}</p>
-              <p className="text-xs font-mono text-emerald-600 mt-1 bg-emerald-100 px-2 py-0.5 rounded inline-block">ID: #{ticket.token_id || ticket.ticket_id.slice(-6)}</p>
-            </div>
-          </div>
-
-          <div className="space-y-4">
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1.5">Recipient Wallet Address</label>
-              <input 
-                type="text" 
-                placeholder="0x..." 
-                value={recipientWallet}
-                onChange={(e) => setRecipientWallet(e.target.value)}
-                className="w-full p-3 bg-white border border-slate-200 rounded-xl outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200 transition-all font-mono text-sm"
-              />
-            </div>
-            
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1.5">Resale Price (WIRE)</label>
-              <div className="relative">
-                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 font-bold">W</span>
-                <input 
-                  type="number" 
-                  placeholder={originalPrice.toString()} 
-                  value={resalePrice}
-                  onChange={handlePriceChange}
-                  className={`w-full p-3 pl-8 bg-white border rounded-xl outline-none transition-all ${errorStatus ? 'border-red-300 focus:ring-red-200 focus:border-red-500' : 'border-slate-200 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200'}`}
-                />
-              </div>
-              <p className="text-xs text-slate-500 mt-1.5 flex justify-between">
-                <span>Original: {originalPrice} W</span>
-                <span className="text-amber-600 font-medium">Max Allowed: {maxPrice} W</span>
-              </p>
-            </div>
-
-            {errorStatus && (
-              <div className="flex items-center gap-2 text-sm text-red-600 bg-red-50 p-3 rounded-xl border border-red-100">
-                <AlertTriangle className="w-4 h-4 flex-shrink-0" />
-                <span>{errorStatus}</span>
-              </div>
-            )}
-            
-            <div className="flex items-start gap-2 text-xs text-slate-500 bg-slate-50 p-3 rounded-xl">
-              <Shield className="w-4 h-4 text-emerald-500 flex-shrink-0 mt-0.5" />
-              <p>This transaction transfers official ownership via the WireFluid Testnet. The ticket will instantly adapt to the new owner's wallet.</p>
-            </div>
-          </div>
-        </div>
-
-        <div className="p-4 border-t border-slate-100 bg-slate-50 flex gap-3">
-          <button
-            onClick={onClose}
-            disabled={isTransferring}
-            className="flex-1 py-3 px-4 bg-white hover:bg-slate-50 text-slate-700 rounded-xl font-medium border border-slate-200 transition-colors"
-          >
-            Cancel
-          </button>
-          <button
-            onClick={submitTransfer}
-            disabled={isTransferring || !!errorStatus || !recipientWallet.trim()}
-            className="flex-1 py-3 px-4 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl font-medium shadow-lg shadow-emerald-200 transition-all flex items-center justify-center gap-2"
-          >
-            {isTransferring ? (
-              <><Loader2 className="w-4 h-4 animate-spin" /> Confirming in Wallet...</>
-            ) : (
-              <><Send className="w-4 h-4" /> Transfer Now</>
-            )}
-          </button>
         </div>
       </div>
     </div>

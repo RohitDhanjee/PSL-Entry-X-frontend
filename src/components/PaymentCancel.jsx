@@ -33,16 +33,9 @@ const PaymentCancel = () => {
       case 'registration':
         navigate('/dashboard/upload');
         break;
-      case 'artwork':
+      case 'ticket':
         if (tokenId) {
-          navigate(`/artwork/${tokenId}`);
-        } else {
-          navigate('/explorer');
-        }
-        break;
-      case 'license':
-        if (tokenId) {
-          navigate(`/license/${tokenId}`);
+          navigate(`/ticket/${tokenId}`);
         } else {
           navigate('/explorer');
         }

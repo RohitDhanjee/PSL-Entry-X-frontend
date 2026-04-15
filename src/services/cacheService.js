@@ -11,7 +11,7 @@ const dashboardCache = new Map();
 
 export const cacheService = {
   /**
-   * Invalidate all artwork-related caches in the browser
+   * Invalidate all ticket-related caches in the browser
    */
   invalidateAll: () => {
     console.log('🔄 Global Cache Invalidation Triggered');
@@ -23,7 +23,7 @@ export const cacheService = {
     cacheService.invalidateDashboardCache();
     
     // 3. Optional: Trigger a custom event if active components need to know
-    window.dispatchEvent(new CustomEvent('artwork-cache-invalidated'));
+    window.dispatchEvent(new CustomEvent('ticket-cache-invalidated'));
   },
 
   /**
@@ -59,7 +59,7 @@ export const cacheService = {
   },
 
   /**
-   * Dashboard Artworks Caching (In-memory)
+   * Dashboard Tickets Caching (In-memory)
    */
   getDashboardArtworks: (key) => {
     const cached = dashboardCache.get(key);

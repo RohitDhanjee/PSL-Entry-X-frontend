@@ -2,7 +2,7 @@ import React, { useState, useEffect } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
 import { useWeb3 } from "../context/Web3Context";
 import { useAuth } from "../context/AuthContext";
-import { artworksAPI, recommendationAPI } from "../services/api";
+import { ticketsAPI } from "../services/api";
 import { cacheService } from "../services/cacheService";
 import { UserIdentifier, CurrencyConverter, ArtworkStatus } from "../utils/currencyUtils";
 import { useSettings } from "../context/SettingsContext";
@@ -41,61 +41,36 @@ const SalePage = () => {
     currentNetworkConfig,
     currencySymbol,
     explorerUrl,
-    purchaseAlgorandLicense, // Potentially use this for sales too if logic is same
   } = useWeb3();
   const { isAuthenticated, user } = useAuth();
-  const { enablePayPal, enableCrypto } = useSettings();
+  const { enableCrypto } = useSettings();
+  const enablePayPal = false;
   const [platformFeeRate, setPlatformFeeRate] = useState(0.05);
 
   // ✅ Add image protection hook
   useImageProtection(true);
 
-  const [artwork, setArtwork] = useState(null);
+  const [ticket, setTicket] = useState(null);
   const [blockchainInfo, setBlockchainInfo] = useState(null);
   const [loading, setLoading] = useState(true);
   const [purchasing, setPurchasing] = useState(false);
   const [error, setError] = useState(null);
   const [simulationResults, setSimulationResults] = useState(null);
-  const [paymentMethod, setPaymentMethod] = useState("paypal");
-  const isTicketItem = artwork?.is_psl_ticket === true;
-  const itemNameLower = isTicketItem ? "ticket" : "artwork";
-  const itemNameTitle = isTicketItem ? "Ticket" : "Artwork";
-  const isAlgorandNetwork = ((selectedNetwork || artwork?.network || "").toLowerCase() === "algorand");
-  const ALGORAND_MIN_TX_FEE_ALGO = 0.001;
+  const [paymentMethod, setPaymentMethod] = useState("crypto");
+  const isTicketItem = ticket?.is_psl_ticket === true;
+  const itemNameLower = isTicketItem ? "ticket" : "ticket";
+  const itemNameTitle = isTicketItem ? "Ticket" : "Ticket";
 
   // Get user identifier
   const userIdentifier = UserIdentifier.getUserIdentifier(user);
-  // ✅ Use capability checks instead of user type
-  const hasWallet = UserIdentifier.hasWalletAddress(user);
-  const hasPayPal = UserIdentifier.hasPaymentMethod(user, "paypal");
-  const availablePaymentMethods = UserIdentifier.getAvailablePaymentMethods(user);
   const [gasEstimate, setGasEstimate] = useState(0); // Network-aware estimate is set below
   const [prepareResponseData, setPrepareResponseData] = useState(null); // Store prepare response
 
-  const estimateAlgorandNetworkFee = (txPayload) => {
-    const paymentLegCount =
-      Array.isArray(txPayload?.payment_legs) && txPayload.payment_legs.length > 0
-        ? txPayload.payment_legs.length
-        : (txPayload?.to && txPayload?.value ? 1 : 0);
-
-    const hasAppCall = Number(txPayload?.appId || 0) > 0 && Array.isArray(txPayload?.appArgs);
-    const requiresOptIn = Boolean(txPayload?.requiresOptIn) || txPayload?.buyerOptedIn === false;
-
-    // payment(s) + optional opt-in + optional app call
-    const txCount = Math.max(1, paymentLegCount) + (requiresOptIn ? 1 : 0) + (hasAppCall ? 1 : 0);
-    return Number((txCount * ALGORAND_MIN_TX_FEE_ALGO).toFixed(6));
-  };
-
   useEffect(() => {
-    if (isAlgorandNetwork) {
-      // Default before prepare call: usually 3 txns (2 payments + 1 app call).
-      setGasEstimate(0.003);
-    } else {
-      setGasEstimate(0.01);
-    }
-  }, [isAlgorandNetwork]);
+    setGasEstimate(0.01);
+  }, []);
 
-  // Fetch artwork data
+  // Fetch ticket data
   useEffect(() => {
     if (artworkId) {
       fetchArtworkData();
@@ -109,7 +84,7 @@ const SalePage = () => {
         const baseURL = import.meta.env.VITE_BASE_URL_BACKEND;
 
         // 👇 VERIFY THIS: Change '/settings/platform-fee' to your actual backend endpoint
-        const response = await axios.get(`${baseURL}/artwork/settings/platform-fee`);
+        const response = await axios.get(`${baseURL}/ticket/settings/platform-fee`);
 
         // Handle different possible response structures
         // Assuming backend returns something like { "value": 2.5 } or { "fee": 2.5 }
@@ -133,10 +108,10 @@ const SalePage = () => {
     fetchPlatformFee();
   }, []);
 
-  // ✅ Set payment method based on artwork registration status and user capabilities
+  // ✅ Set payment method based on ticket registration status and user capabilities
   useEffect(() => {
-    if (artwork) {
-      const isOnChain = ArtworkStatus.isOnChainArtwork(artwork);
+    if (ticket) {
+      const isOnChain = ArtworkStatus.isOnChainArtwork(ticket);
 
       // ✅ Check if all payment methods are disabled
       if (!enableCrypto && !enablePayPal) {
@@ -144,62 +119,45 @@ const SalePage = () => {
         return;
       }
 
-      // ✅ RESTRICTION: On-chain artworks MUST use crypto (blockchain requirement)
+      // ✅ RESTRICTION: On-chain tickets MUST use crypto (blockchain requirement)
       if (isOnChain) {
         if (!enableCrypto) {
-          setError("Crypto payments are currently disabled by the administrator. This artwork requires crypto payment as it is registered on blockchain.");
+          setError("Crypto payments are currently disabled by the administrator. This ticket requires crypto payment as it is registered on blockchain.");
           return;
         }
         setPaymentMethod("crypto");
       }
-      // ✅ RESTRICTION: Off-chain artworks can ONLY use off-chain payment methods (PayPal, etc.)
+      // Off-chain purchasing is removed in crypto-only mode.
       else {
-        // ✅ Check if PayPal is enabled by admin
-        if (!enablePayPal) {
-          // PayPal disabled by admin - show error
-          setError("Off-chain payment methods are currently disabled by the administrator. Please contact support or try again later.");
-          return;
-        }
-
-        // Get available OFF-CHAIN payment methods for this user (exclude crypto)
-        const availableOffChainMethods = UserIdentifier.getAvailableOffChainPaymentMethods(user);
-
-        // Default to first available off-chain method
-        if (availableOffChainMethods.includes("paypal") && enablePayPal) {
-          setPaymentMethod("paypal");
-        } else if (availableOffChainMethods.length > 0) {
-          setPaymentMethod(availableOffChainMethods[0]);
-        } else {
-          // No off-chain payment methods available - will be handled by UI
-          setPaymentMethod("paypal"); // Default fallback (will show error if not available)
-        }
+        setPaymentMethod("crypto");
+        setError("Off-chain payment is no longer supported. Only on-chain crypto purchases are available.");
       }
     }
-  }, [artwork, account, user, enableCrypto, enablePayPal]);
+  }, [ticket, account, user, enableCrypto, enablePayPal]);
 
-  // Calculate simulation whenever artwork data changes
+  // Calculate simulation whenever ticket data changes
   useEffect(() => {
-    if (artwork && blockchainInfo) {
+    if (ticket && blockchainInfo) {
       calculateSaleSimulation();
     }
-  }, [artwork, blockchainInfo, paymentMethod, platformFeeRate]);
+  }, [ticket, blockchainInfo, paymentMethod, platformFeeRate]);
 
-  // ✅ Check if current user is the owner (for both crypto and PayPal artworks)
+  // ✅ Check if current user is the owner (for both crypto and PayPal tickets)
   useEffect(() => {
-    if (!loading && artwork) {
-      // ✅ Check for crypto artworks (owner_address)
+    if (!loading && ticket) {
+      // ✅ Check for crypto tickets (owner_address)
       const isCryptoOwner =
         account &&
-        artwork.owner_address &&
-        account.toLowerCase() === artwork.owner_address.toLowerCase();
+        ticket.owner_address &&
+        account.toLowerCase() === ticket.owner_address.toLowerCase();
 
-      // ✅ Check for PayPal artworks (owner_id) - use trimmed string comparison
+      // ✅ Check for PayPal tickets (owner_id) - use trimmed string comparison
       const isPayPalOwner =
         userIdentifier &&
-        artwork.owner_id &&
-        String(userIdentifier).trim() === String(artwork.owner_id).trim();
+        ticket.owner_id &&
+        String(userIdentifier).trim() === String(ticket.owner_id).trim();
 
-      // ✅ Also check blockchainInfo for crypto artworks (if available)
+      // ✅ Also check blockchainInfo for crypto tickets (if available)
       const isBlockchainOwner =
         blockchainInfo &&
         blockchainInfo.owner &&
@@ -211,7 +169,7 @@ const SalePage = () => {
       if (isAuthenticated && (isCryptoOwner || isPayPalOwner || isBlockchainOwner)) {
         console.log(`✅ User is the owner, redirecting to ${itemNameLower} detail page`);
         toast(`This is your ${itemNameLower}. You cannot purchase your own ${itemNameLower}.`);
-        navigate(`/artwork/${artworkId}`);
+        navigate(`/ticket/${artworkId}`);
       }
     }
   }, [
@@ -221,7 +179,7 @@ const SalePage = () => {
     loading,
     artworkId,
     navigate,
-    artwork,
+    ticket,
   ]);
 
   const fetchArtworkData = async () => {
@@ -229,11 +187,11 @@ const SalePage = () => {
     setError(null);
 
     try {
-      console.log("🔄 Fetching artwork data for token:", artworkId);
+      console.log("🔄 Fetching ticket data for token:", artworkId);
 
       const [artworkRes, blockchainRes] = await Promise.allSettled([
-        artworksAPI.getById(artworkId),
-        artworksAPI.getBlockchainInfo(artworkId),
+        ticketsAPI.getById(artworkId),
+        ticketsAPI.getBlockchainInfo(artworkId),
       ]);
 
       let artworkData = null;
@@ -241,7 +199,7 @@ const SalePage = () => {
 
       if (artworkRes.status === "fulfilled") {
         artworkData = artworkRes.value;
-        console.log("✅ Artwork data received:", {
+        console.log("✅ Ticket data received:", {
           token_id: artworkData?.token_id,
           title: artworkData?.title,
           price: artworkData?.price,
@@ -256,22 +214,22 @@ const SalePage = () => {
 
         // ✅ Validate that we have essential data
         if (!artworkData) {
-          throw new Error("Artwork data is null or undefined");
+          throw new Error("Ticket data is null or undefined");
         }
 
         if (!artworkData.token_id && !artworkData.title) {
-          console.warn("⚠️ Artwork data missing essential fields:", artworkData);
+          console.warn("⚠️ Ticket data missing essential fields:", artworkData);
         }
 
-        setArtwork(artworkData);
+        setTicket(artworkData);
       } else {
-        console.error("❌ Failed to fetch artwork:", artworkRes.reason);
+        console.error("❌ Failed to fetch ticket:", artworkRes.reason);
         console.error("Error details:", {
           message: artworkRes.reason?.message,
           response: artworkRes.reason?.response?.data,
           status: artworkRes.reason?.response?.status
         });
-        throw new Error(artworkRes.reason?.message || "Failed to fetch artwork data");
+        throw new Error(artworkRes.reason?.message || "Failed to fetch ticket data");
       }
 
       if (blockchainRes.status === "fulfilled") {
@@ -291,7 +249,7 @@ const SalePage = () => {
         }
       } else {
         console.warn("⚠️ Failed to fetch blockchain data:", blockchainRes.reason);
-        // Create fallback blockchain data from artwork
+        // Create fallback blockchain data from ticket
         const fallbackBlockchainData = {
           token_id: artworkData?.token_id,
           owner: artworkData?.owner_address || artworkData?.owner_id || "Unknown",
@@ -308,7 +266,7 @@ const SalePage = () => {
     } catch (err) {
       console.error("❌ Error in fetchArtworkData:", err);
       setError(err.message);
-      toast.error(`Failed to load artwork details: ${err.message}`);
+      toast.error(`Failed to load ticket details: ${err.message}`);
     } finally {
       setLoading(false);
     }
@@ -316,16 +274,16 @@ const SalePage = () => {
 
   const calculateSaleSimulation = () => {
     // Validate inputs first
-    if (!artwork || !blockchainInfo) {
-      console.warn("Missing artwork or blockchain data for simulation");
+    if (!ticket || !blockchainInfo) {
+      console.warn("Missing ticket or blockchain data for simulation");
       return;
     }
 
-    // Use artwork price instead of user input
-    const price = artwork.price || 0;
+    // Use ticket price instead of user input
+    const price = ticket.price || 0;
 
     if (price <= 0) {
-      console.warn("Artwork price is not set or invalid");
+      console.warn("Ticket price is not set or invalid");
       return;
     }
 
@@ -334,9 +292,9 @@ const SalePage = () => {
     // Handle missing royalty_percentage
     const royaltyRate = (blockchainInfo.royalty_percentage || 0) / 10000;
 
-    // ✅ Handle missing owner/creator addresses (for PayPal artworks)
-    const creatorAddress = artwork.creator_address || artwork.creator_id || "unknown";
-    const ownerAddress = blockchainInfo.owner || artwork.owner_id || "unknown";
+    // ✅ Handle missing owner/creator addresses (for PayPal tickets)
+    const creatorAddress = ticket.creator_address || ticket.creator_id || "unknown";
+    const ownerAddress = blockchainInfo.owner || ticket.owner_id || "unknown";
 
     // ✅ Safe comparison (handle null/undefined)
     const isPrimarySale = creatorAddress && ownerAddress &&
@@ -391,8 +349,6 @@ const SalePage = () => {
   //     }
 
   //     if (!isCorrectNetwork) {
-  //       toast.error("Please switch to Sepolia testnet");
-  //       const switched = await switchToSepolia();
   //       if (!switched) return;
   //     }
 
@@ -429,11 +385,11 @@ const SalePage = () => {
   //     return;
   //   }
 
-  //   // Use artwork price
-  //   const price = artwork.price;
+  //   // Use ticket price
+  //   const price = ticket.price;
 
   //   if (price <= 0 || isNaN(price)) {
-  //     toast.error("Artwork price is not set or invalid");
+  //     toast.error("Ticket price is not set or invalid");
   //     return;
   //   }
 
@@ -613,7 +569,7 @@ const SalePage = () => {
   //         await fetchArtworkData();
 
   //         setTimeout(() => {
-  //           navigate(`/artwork/${tokenId}`);
+  //           navigate(`/ticket/${tokenId}`);
   //         }, 2000);
   //       } catch (confirmationError) {
   //         console.error("Sale confirmation failed:", confirmationError);
@@ -623,7 +579,7 @@ const SalePage = () => {
   //         );
 
   //         setTimeout(() => {
-  //           navigate(`/artwork/${tokenId}`);
+  //           navigate(`/ticket/${tokenId}`);
   //         }, 2000);
   //       }
   //     } else {
@@ -713,98 +669,11 @@ const SalePage = () => {
       return;
     }
     // ✅ STEP 1: CHECK PAYMENT METHOD FIRST
-    // If PayPal, skip all wallet checks
+    // PayPal flow removed.
     if (paymentMethod === "paypal") {
-      // ✅ Check if PayPal is enabled by admin
-      if (!enablePayPal) {
-        toast.error("PayPal payments are currently disabled by the administrator.");
-        setError("PayPal payments are currently disabled. Please use crypto payment instead.");
-        return;
-      }
-
-      setPurchasing(true);
-      setError(null);
-
-      try {
-        console.log("🔄 Processing PayPal purchase...");
-
-        // ✅ Calculate USD price using same converter as display
-        const priceUSD = CurrencyConverter.ethToUsd(artwork.price);
-
-        console.log("💰 Price Details:", {
-          price_eth: artwork.price,
-          price_usd: priceUSD,
-          displayed: formatPrice(artwork.price)
-        });
-
-        // / ✅ LOG THE REQUEST
-        const requestData = {
-          token_id: artwork?.token_id || tokenId,
-          artwork_id: artworkId,
-          buyer_address: user?.wallet_address || user?.email || 'paypal_user',
-          payment_method: "paypal"
-        };
-
-        console.log("📤 Sending PayPal request:", requestData);
-
-        // ✅ Get seller address (for PayPal, use owner_id, for crypto use blockchain owner)
-        // For PayPal, backend will use artwork.owner_id directly, so we can pass a placeholder
-        const sellerAddress = artwork.payment_method === "paypal"
-          ? (artwork.owner_id || artwork.creator_id || 'paypal_user')  // ✅ Use creator_id as fallback
-          : (blockchainInfo?.owner || artwork.owner_address || 'unknown');
-
-        const prepareResponse = await artworksAPI.prepareSaleTransaction({
-          token_id: artwork?.token_id || tokenId,
-          artwork_id: artworkId,
-          buyer_address: user?.wallet_address || user?.email || userIdentifier || 'paypal_user',
-          seller_address: sellerAddress,
-          payment_method: "paypal",
-          sale_price: priceUSD  // ✅ ADD THIS
-        });
-
-        // ✅ FULL RESPONSE LOGGING
-        console.log("=== FULL PAYPAL RESPONSE ===");
-        console.log("Type:", typeof prepareResponse);
-        console.log("Keys:", Object.keys(prepareResponse || {}));
-        console.log("Full object:", JSON.stringify(prepareResponse, null, 2));
-        console.log("transaction_data:", prepareResponse?.transaction_data);
-        console.log("approval_url direct:", prepareResponse?.approval_url);
-        console.log("=== END ===");
-
-
-        console.log("✅ PayPal preparation response:", prepareResponse);
-
-        // Check if it's a PayPal response
-        if (prepareResponse?.transaction_data?.type === "paypal" || paymentMethod === "paypal") {
-          const approvalUrl = prepareResponse?.transaction_data?.approval_url;
-
-          console.log("🔗 Approval URL:", approvalUrl);
-
-          if (approvalUrl) {
-            console.log("✅ Redirecting to PayPal:", approvalUrl);
-            window.location.href = approvalUrl;
-            return;
-          } else {
-            throw new Error('PayPal approval URL not provided');
-          }
-        }
-
-        throw new Error('Invalid PayPal response');
-
-
-
-      }
-
-      catch (error) {
-        console.error("❌ PayPal purchase failed:", error);
-        const errorMessage = error.response?.data?.detail || error.message || "PayPal purchase failed";
-        setError(errorMessage);
-        toast.error(errorMessage);
-      } finally {
-        setPurchasing(false);
-      }
-
-      return; // ✅ EXIT HERE FOR PAYPAL
+      setError("PayPal payments are no longer supported. Please use crypto payment.");
+      toast.error("PayPal payments are no longer supported.");
+      return;
     }
 
     // Enhanced wallet connection check for crypto payments
@@ -816,7 +685,7 @@ const SalePage = () => {
         if (!connected) return;
       }
 
-      const artworkNetwork = (artwork?.network || "sepolia").toLowerCase();
+      const artworkNetwork = (ticket?.network || "wirefluid").toLowerCase();
       const activeNetwork = (selectedNetwork || "").toLowerCase();
       if (activeNetwork !== artworkNetwork) {
         toast.error(`Please switch to ${artworkNetwork} to proceed with the purchase`);
@@ -830,9 +699,8 @@ const SalePage = () => {
         setError(null);
       }
 
-      // ✅ COMPREHENSIVE WEB3 CHECK (EVM only)
-      // Algorand purchases use algod + wallet signer and do not require web3.
-      if (selectedNetwork !== "algorand" && (!web3 || !web3.utils)) {
+      // ✅ COMPREHENSIVE WEB3 CHECK
+      if (!web3 || !web3.utils) {
         console.error("Web3 not available:", {
           web3: !!web3,
           utils: web3?.utils,
@@ -854,11 +722,11 @@ const SalePage = () => {
       }
     }
 
-    // ✅ Validate artwork data before purchase (NEW: On-chain/Off-chain)
-    const isOnChain = ArtworkStatus.isOnChainArtwork(artwork);
+    // ✅ Validate ticket data before purchase (NEW: On-chain/Off-chain)
+    const isOnChain = ArtworkStatus.isOnChainArtwork(ticket);
 
     if (isOnChain) {
-      // On-chain artworks: MUST use crypto and check blockchain owner
+      // On-chain tickets: MUST use crypto and check blockchain owner
       if (paymentMethod !== "crypto") {
         toast.error(`On-chain ${itemNameLower}s can only be purchased with crypto`);
         return;
@@ -872,20 +740,20 @@ const SalePage = () => {
         return;
       }
     } else {
-      // Off-chain artworks: Can ONLY use off-chain payment methods (PayPal, etc.)
-      // Crypto payment is NOT allowed for off-chain artworks
+      // Off-chain tickets: Can ONLY use off-chain payment methods (PayPal, etc.)
+      // Crypto payment is NOT allowed for off-chain tickets
       if (paymentMethod === "crypto") {
         toast.error(`Off-chain ${itemNameLower}s can only be purchased with off-chain payment methods (PayPal, etc.)`);
         return;
       } else if (paymentMethod === "paypal") {
         // PayPal payment: check owner_id
-        if (!artwork || !artwork.owner_id) {
+        if (!ticket || !ticket.owner_id) {
           toast.error("Cannot process purchase: Invalid owner information");
           return;
         }
       } else {
         // Other off-chain payment methods
-        if (!artwork || !artwork.owner_id) {
+        if (!ticket || !ticket.owner_id) {
           toast.error("Cannot process purchase: Invalid owner information");
           return;
         }
@@ -893,7 +761,7 @@ const SalePage = () => {
     }
 
     // Use listed sale price
-    const price = artwork.price;
+    const price = ticket.price;
 
     if (price <= 0 || isNaN(price)) {
       toast.error(`${itemNameTitle} price is not set or invalid`);
@@ -903,12 +771,12 @@ const SalePage = () => {
     // For crypto, check balance
     if (paymentMethod === "crypto") {
       const balanceEth = parseFloat(balance);
-      const fallbackEstimate = isAlgorandNetwork ? 0.003 : 0.01;
+      const fallbackEstimate = 0.01;
       const effectiveGasEstimate = Number(gasEstimate) > 0 ? Number(gasEstimate) : fallbackEstimate;
       const requiredBalance = price + effectiveGasEstimate;
 
       if (balanceEth < requiredBalance) {
-        const symbol = CurrencyConverter.getSymbol(artwork?.network);
+        const symbol = CurrencyConverter.getSymbol(ticket?.network);
         toast.error(
           `Insufficient balance. Need ${requiredBalance.toFixed(
             4
@@ -930,16 +798,11 @@ const SalePage = () => {
         paymentMethod,
       });
 
-      // ✅ SAFE PRICE CONVERSION WITH NETWORK-AWARE UNITS
+      // ✅ SAFE PRICE CONVERSION
       let salePriceWei;
 
-      if (selectedNetwork === "algorand") {
-        // For Algorand we pass microalgos (1 ALGO = 1_000_000 microalgos).
-        salePriceWei = Math.round(Number(price) * 1_000_000).toString();
-      }
-
       // Method 1: Use web3 from context (preferred)
-      else if (web3 && web3.utils) {
+      if (web3 && web3.utils) {
         console.log("Using Web3 from context for price conversion");
         salePriceWei = web3.utils.toWei(price.toString(), "ether");
       }
@@ -962,12 +825,12 @@ const SalePage = () => {
       console.log("💰 Price conversion:", {
         eth: price,
         base_units: salePriceWei,
-        method: selectedNetwork === "algorand" ? "microalgos" : "wei",
+        method: "wei",
       });
 
       // ✅ FIXED: Send proper request body with correct field names
-      const prepareResponse = await artworksAPI.prepareSaleTransaction({
-        token_id: artwork?.token_id || tokenId,
+      const prepareResponse = await ticketsAPI.prepareSaleTransaction({
+        token_id: ticket?.token_id || tokenId,
         artwork_id: artworkId,
         buyer_address: account || userIdentifier,
         seller_address: blockchainInfo.owner,
@@ -1008,11 +871,7 @@ const SalePage = () => {
         throw new Error("Blockchain transaction required but not provided");
       }
 
-      if (selectedNetwork === "algorand") {
-        const algorandFeeEstimate = estimateAlgorandNetworkFee(transactionData);
-        setGasEstimate(algorandFeeEstimate);
-        console.log(`💰 Algorand network fee estimate: ${algorandFeeEstimate} ALGO`);
-      } else if (prepareResponse?.gas_estimate_eth) {
+      if (prepareResponse?.gas_estimate_eth) {
         setGasEstimate(prepareResponse.gas_estimate_eth);
         console.log(`💰 Gas estimate from backend: ${prepareResponse.gas_estimate_eth} ETH`);
       }
@@ -1027,42 +886,37 @@ const SalePage = () => {
         requiresBlockchain
       ) {
         let result;
-        if (selectedNetwork === "algorand") {
-          console.log("🅰️ Sending transaction to Pera Wallet:", transactionData);
-          result = await purchaseAlgorandLicense(transactionData);
-        } else {
-          // Prepare transaction parameters for MetaMask
-          const txParams = {
-            to: transactionData.to,
-            data: transactionData.data,
-            from: account,
-            value: transactionData.value, // This should already be in wei hex format
-          };
+        // Prepare transaction parameters for MetaMask
+        const txParams = {
+          to: transactionData.to,
+          data: transactionData.data,
+          from: account,
+          value: transactionData.value, // This should already be in wei hex format
+        };
 
-          // Add gas settings
-          if (
-            transactionData.maxFeePerGas &&
-            transactionData.maxPriorityFeePerGas
-          ) {
-            txParams.maxFeePerGas = transactionData.maxFeePerGas;
-            txParams.maxPriorityFeePerGas = transactionData.maxPriorityFeePerGas;
-          } else if (transactionData.gasPrice) {
-            txParams.gasPrice = transactionData.gasPrice;
-          }
-
-          // Add gas limit if provided
-          if (transactionData.gas) {
-            txParams.gasLimit = transactionData.gas;
-          }
-
-          // Add chain ID if provided
-          if (transactionData.chainId) {
-            txParams.chainId = parseInt(transactionData.chainId, 16);
-          }
-
-          console.log("🦊 Sending transaction to MetaMask:", txParams);
-          result = await sendTransaction(txParams);
+        // Add gas settings
+        if (
+          transactionData.maxFeePerGas &&
+          transactionData.maxPriorityFeePerGas
+        ) {
+          txParams.maxFeePerGas = transactionData.maxFeePerGas;
+          txParams.maxPriorityFeePerGas = transactionData.maxPriorityFeePerGas;
+        } else if (transactionData.gasPrice) {
+          txParams.gasPrice = transactionData.gasPrice;
         }
+
+        // Add gas limit if provided
+        if (transactionData.gas) {
+          txParams.gasLimit = transactionData.gas;
+        }
+
+        // Add chain ID if provided
+        if (transactionData.chainId) {
+          txParams.chainId = parseInt(transactionData.chainId, 16);
+        }
+
+        console.log("🦊 Sending transaction to MetaMask:", txParams);
+        result = await sendTransaction(txParams);
 
         if (!result || !result.hash) {
           throw new Error("No transaction hash received from wallet");
@@ -1080,9 +934,9 @@ const SalePage = () => {
           );
 
           // ✅ FIXED: Send proper confirmation data
-          await artworksAPI.confirmSale({
+          await ticketsAPI.confirmSale({
             tx_hash: result.hash,
-            token_id: artwork?.token_id || tokenId,
+            token_id: ticket?.token_id || tokenId,
             artwork_id: artworkId,
             buyer_address: account,
             seller_address: blockchainInfo.owner,
@@ -1103,7 +957,7 @@ const SalePage = () => {
           await fetchArtworkData();
 
           setTimeout(() => {
-            navigate(`/artwork/${artworkId}`);
+            navigate(`/ticket/${artworkId}`);
           }, 2000);
         } catch (confirmationError) {
           console.error("Sale confirmation failed:", confirmationError);
@@ -1212,7 +1066,7 @@ const SalePage = () => {
       const usdAmount = CurrencyConverter.ethToUsd(amount);
       return CurrencyConverter.formatUsd(usdAmount);
     }
-    return CurrencyConverter.formatCrypto(amount, artwork?.network);
+    return CurrencyConverter.formatCrypto(amount, ticket?.network);
   };
 
   // Format simulation values
@@ -1222,7 +1076,7 @@ const SalePage = () => {
     if (paymentMethod === "paypal") {
       return CurrencyConverter.formatUsd(CurrencyConverter.ethToUsd(ethValue));
     }
-    return CurrencyConverter.formatCrypto(ethValue, artwork?.network);
+    return CurrencyConverter.formatCrypto(ethValue, ticket?.network);
   };
 
   if (loading) {
@@ -1235,9 +1089,9 @@ const SalePage = () => {
     );
   }
 
-  // Only show "Artwork Not Found" if artwork truly doesn't exist after loading completes
+  // Only show "Ticket Not Found" if ticket truly doesn't exist after loading completes
   // Otherwise, show errors inline on the page
-  if (!loading && !artwork) {
+  if (!loading && !ticket) {
     return (
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
         <div className="text-center bg-red-50 border border-red-200 rounded-lg p-8">
@@ -1258,16 +1112,16 @@ const SalePage = () => {
     );
   }
 
-  // If artwork exists but there are errors (like wallet connection), show them inline
+  // If ticket exists but there are errors (like wallet connection), show them inline
   // Don't redirect - show the purchase form with error messages
 
   // Create fallback blockchainInfo if missing (to prevent crashes)
   const safeBlockchainInfo = blockchainInfo || {
-    token_id: artwork?.token_id || tokenId,
-    owner: artwork?.owner_address || "Unknown",
-    creator: artwork?.creator_address || "Unknown",
-    royalty_percentage: artwork?.royalty_percentage || 0,
-    metadata_uri: artwork?.metadata_uri || "",
+    token_id: ticket?.token_id || tokenId,
+    owner: ticket?.owner_address || "Unknown",
+    creator: ticket?.creator_address || "Unknown",
+    royalty_percentage: ticket?.royalty_percentage || 0,
+    metadata_uri: ticket?.metadata_uri || "",
     is_licensed: false,
     blockchain_status: "fallback",
     source: "database_fallback",
@@ -1326,7 +1180,7 @@ const SalePage = () => {
       )}
 
       {/* ✅ Payment Method Restriction Message */}
-      {artwork && (() => {
+      {ticket && (() => {
         // ✅ Check if all payment methods are disabled
         if (!enableCrypto && !enablePayPal) {
           return (
@@ -1341,7 +1195,7 @@ const SalePage = () => {
           );
         }
 
-        const isOnChain = ArtworkStatus.isOnChainArtwork(artwork);
+        const isOnChain = ArtworkStatus.isOnChainArtwork(ticket);
         return (
           <div className={`mb-6 rounded-lg p-4 ${isOnChain
             ? "bg-blue-50 border border-blue-200"
@@ -1369,7 +1223,7 @@ const SalePage = () => {
       })()}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-        {/* Artwork Details */}
+        {/* Ticket Details */}
         <div className="bg-white rounded-lg shadow-md overflow-hidden">
           <div 
             className="bg-gray-100 rounded-lg overflow-hidden aspect-square flex items-center justify-center relative image-container"
@@ -1385,8 +1239,8 @@ const SalePage = () => {
             {(() => {
               const baseUrl = import.meta.env.VITE_BASE_URL_BACKEND || '';
               const cleanBaseUrl = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
-              const imageUrl = artwork.token_id
-                ? `${cleanBaseUrl}/artwork/${artwork.token_id}/image`
+              const imageUrl = ticket.token_id
+                ? `${cleanBaseUrl}/tickets/${ticket.token_id}/image`
                 : null;
 
               return imageUrl ? (
@@ -1402,7 +1256,7 @@ const SalePage = () => {
                   {/* Protected Canvas Image */}
                   <ProtectedImage
                     imageUrl={imageUrl}
-                    alt={artwork.title || `Artwork ${artwork.token_id}`}
+                    alt={ticket.title || `Ticket ${ticket.token_id}`}
                     className="w-full h-full"
                     aspectRatio="square"
                     showToast={true}
@@ -1428,28 +1282,28 @@ const SalePage = () => {
 
           <div className="p-6">
             <h2 className="text-2xl font-bold text-gray-900 mb-4">
-              {artwork.title || `${itemNameTitle} #${tokenId}`}
+              {ticket.title || `${itemNameTitle} #${tokenId}`}
             </h2>
 
-            {artwork.description && (
-              <p className="text-gray-600 mb-4">{artwork.description}</p>
+            {ticket.description && (
+              <p className="text-gray-600 mb-4">{ticket.description}</p>
             )}
 
             <div className="space-y-3">
               <div className="flex justify-between items-center">
                 <span className="text-sm text-gray-500">Creator</span>
                 <div className="text-right">
-                  {/* ✅ For PayPal artworks, show name/email; for crypto, show address */}
-                  {artwork.payment_method === "paypal" && (artwork.creator_name || artwork.creator_email) ? (
+                  {/* ✅ For PayPal tickets, show name/email; for crypto, show address */}
+                  {ticket.payment_method === "paypal" && (ticket.creator_name || ticket.creator_email) ? (
                     <div className="text-sm text-gray-900">
-                      {artwork.creator_name && <div className="font-medium">{artwork.creator_name}</div>}
-                      {artwork.creator_email && <div className="text-xs text-gray-500">{artwork.creator_email}</div>}
+                      {ticket.creator_name && <div className="font-medium">{ticket.creator_name}</div>}
+                      {ticket.creator_email && <div className="text-xs text-gray-500">{ticket.creator_email}</div>}
                     </div>
                   ) : (
                     <span className="text-sm font-mono text-gray-900">
-                      {artwork.creator_address
-                        ? formatAddress(artwork.creator_address)
-                        : artwork.creator_id || "N/A"}
+                      {ticket.creator_address
+                        ? formatAddress(ticket.creator_address)
+                        : ticket.creator_id || "N/A"}
                     </span>
                   )}
                 </div>
@@ -1458,11 +1312,11 @@ const SalePage = () => {
               <div className="flex justify-between items-center">
                 <span className="text-sm text-gray-500">Current Owner</span>
                 <div className="text-right">
-                  {/* ✅ For PayPal artworks, show name/email; for crypto, show address */}
-                  {artwork.payment_method === "paypal" && (artwork.owner_name || artwork.owner_email) ? (
+                  {/* ✅ For PayPal tickets, show name/email; for crypto, show address */}
+                  {ticket.payment_method === "paypal" && (ticket.owner_name || ticket.owner_email) ? (
                     <div className="text-sm text-gray-900">
-                      {artwork.owner_name && <div className="font-medium">{artwork.owner_name}</div>}
-                      {artwork.owner_email && <div className="text-xs text-gray-500">{artwork.owner_email}</div>}
+                      {ticket.owner_name && <div className="font-medium">{ticket.owner_name}</div>}
+                      {ticket.owner_email && <div className="text-xs text-gray-500">{ticket.owner_email}</div>}
                     </div>
                   ) : (
                     // drmfrontend/src/pages/SalePage.jsx - Line 1371-1375
@@ -1472,10 +1326,10 @@ const SalePage = () => {
                         // ✅ Priority: blockchain owner > database owner_address > owner_id > fallback
                         if (safeBlockchainInfo.owner && safeBlockchainInfo.owner !== "Unknown") {
                           return formatAddress(safeBlockchainInfo.owner);
-                        } else if (artwork.owner_address) {
-                          return formatAddress(artwork.owner_address);
-                        } else if (artwork.owner_id) {
-                          return artwork.owner_id;
+                        } else if (ticket.owner_address) {
+                          return formatAddress(ticket.owner_address);
+                        } else if (ticket.owner_id) {
+                          return ticket.owner_id;
                         } else {
                           return "N/A";
                         }
@@ -1488,7 +1342,7 @@ const SalePage = () => {
               <div className="flex justify-between items-center">
                 <span className="text-sm text-gray-500">{itemNameTitle} Price</span>
                 <span className="text-sm font-semibold text-gray-900">
-                  {formatPrice(artwork.price)}
+                  {formatPrice(ticket.price)}
                 </span>
               </div>
 
@@ -1506,51 +1360,50 @@ const SalePage = () => {
                 <span
                   className={`text-sm px-2 py-1 rounded-full ${
                     // ✅ Check if creator and owner are the same (handle null addresses)
-                    (artwork.creator_address && safeBlockchainInfo.owner &&
-                      artwork.creator_address.toLowerCase() === safeBlockchainInfo.owner.toLowerCase()) ||
-                      (artwork.creator_id && artwork.owner_id &&
-                        artwork.creator_id === artwork.owner_id)
+                    (ticket.creator_address && safeBlockchainInfo.owner &&
+                      ticket.creator_address.toLowerCase() === safeBlockchainInfo.owner.toLowerCase()) ||
+                      (ticket.creator_id && ticket.owner_id &&
+                        ticket.creator_id === ticket.owner_id)
                       ? "bg-blue-100 text-blue-800"
                       : "bg-green-100 text-green-800"
                     }`}
                 >
-                  {(artwork.creator_address && safeBlockchainInfo.owner &&
-                    artwork.creator_address.toLowerCase() === safeBlockchainInfo.owner.toLowerCase()) ||
-                    (artwork.creator_id && artwork.owner_id &&
-                      artwork.creator_id === artwork.owner_id)
+                  {(ticket.creator_address && safeBlockchainInfo.owner &&
+                    ticket.creator_address.toLowerCase() === safeBlockchainInfo.owner.toLowerCase()) ||
+                    (ticket.creator_id && ticket.owner_id &&
+                      ticket.creator_id === ticket.owner_id)
                     ? "Primary Sale"
                     : "Secondary Sale"}
                 </span>
               </div>
 
-              {artwork.payment_method && (
+              {ticket.payment_method && (
                 <div className="flex justify-between items-center">
                   <span className="text-sm text-gray-500">Listed With</span>
                   <span
-                    className={`text-sm px-2 py-1 rounded-full ${artwork.payment_method === "paypal"
+                    className={`text-sm px-2 py-1 rounded-full ${ticket.payment_method === "paypal"
                       ? "bg-yellow-100 text-yellow-800"
                       : "bg-blue-100 text-blue-800"
                       }`}
                   >
-                    {artwork.payment_method === "paypal" ? (
+                    {ticket.payment_method === "paypal" ? (
                       <CreditCard className="w-3 h-3 inline mr-1" />
                     ) : (
                       <Wallet className="w-3 h-3 inline mr-1" />
                     )}
-                    {artwork.payment_method === "paypal" ? "PayPal" : "Crypto"}
+                    {ticket.payment_method === "paypal" ? "PayPal" : "Crypto"}
                   </span>
                 </div>
               )}
 
               
-              {/* Blockchain Status - Only show for on-chain artworks */}
-              {ArtworkStatus.isOnChainArtwork(artwork) && (
+              {/* Blockchain Status - Only show for on-chain tickets */}
+              {ArtworkStatus.isOnChainArtwork(ticket) && (
                 <div className="flex justify-between items-center">
                   <span className="text-sm text-gray-500">Blockchain Status</span>
                   {(() => {
                     const isLiveStatus =
-                      safeBlockchainInfo.blockchain_status === "full" ||
-                      safeBlockchainInfo.blockchain_status === "algorand";
+                      safeBlockchainInfo.blockchain_status === "full";
 
                     return (
                       <span
@@ -1585,7 +1438,7 @@ const SalePage = () => {
                 Please log in to purchase this {itemNameLower}.
               </p>
             </div>
-          ) : artwork.price <= 0 ? (
+          ) : ticket.price <= 0 ? (
             <div className="text-center py-8">
               <AlertTriangle className="w-12 h-12 text-red-500 mx-auto mb-4" />
               <h4 className="text-lg font-semibold text-gray-900 mb-2">
@@ -1603,7 +1456,7 @@ const SalePage = () => {
                   {itemNameTitle} Price
                 </h4>
                 <div className="text-2xl font-bold text-blue-800">
-                  {formatPrice(artwork.price)}
+                  {formatPrice(ticket.price)}
                 </div>
                 <p className="text-sm text-blue-600 mt-1">
                   This is the fixed price set by the seller
@@ -1626,8 +1479,8 @@ const SalePage = () => {
                     );
                   }
 
-                  if (ArtworkStatus.isOnChainArtwork(artwork)) {
-                    // On-chain artworks: Only crypto available
+                  if (ArtworkStatus.isOnChainArtwork(ticket)) {
+                    // On-chain tickets: Only crypto available
                     if (!enableCrypto) {
                       return (
                         <div className="w-full px-4 py-3 border border-red-300 rounded-lg bg-red-50">
@@ -1640,14 +1493,12 @@ const SalePage = () => {
                     return (
                       <div className="w-full px-4 py-3 border border-gray-300 rounded-lg bg-gray-50">
                         <span className="text-gray-700">
-                          {isAlgorandNetwork
-                            ? `Algorand Wallet (Pera) - Required for on-chain ${itemNameLower}s`
-                            : `MetaMask (Crypto) - Required for on-chain ${itemNameLower}s`}
+                          {`MetaMask (Crypto) - Required for on-chain ${itemNameLower}s`}
                         </span>
                       </div>
                     );
                   } else {
-                    // Off-chain artworks: Show ONLY off-chain payment methods (PayPal, etc.)
+                    // Off-chain tickets: Show ONLY off-chain payment methods (PayPal, etc.)
                     if (!enablePayPal) {
                       return (
                         <div className="w-full px-4 py-3 border border-red-300 rounded-lg bg-red-50">
@@ -1735,7 +1586,7 @@ const SalePage = () => {
                             </p>
                           </div>
                           <span className="font-mono text-gray-500 text-xs">
-                            ~{CurrencyConverter.formatCrypto(gasEstimate, artwork?.network)}
+                            ~{CurrencyConverter.formatCrypto(gasEstimate, ticket?.network)}
                           </span>
                         </div>
                       </div>
@@ -1750,30 +1601,30 @@ const SalePage = () => {
                     <div className="flex justify-between items-center">
                       <span className="text-sm text-gray-600">Your balance:</span>
                       <span className="text-sm font-mono font-medium text-gray-900">
-                        {balance} {CurrencyConverter.getSymbol(artwork?.network)}
+                        {balance} {CurrencyConverter.getSymbol(ticket?.network)}
                       </span>
                     </div>
-                    {artwork.price > 0 && simulationResults && (
+                    {ticket.price > 0 && simulationResults && (
                       <>
                         <div className="flex justify-between items-center pt-2 border-t">
                           <span className="text-sm text-gray-600">Total Payment:</span>
                           <span className="text-sm font-mono font-semibold text-green-600">
                             {CurrencyConverter.formatCrypto(
-                              simulationResults.buyerTotal, artwork?.network
+                              simulationResults.buyerTotal, ticket?.network
                             )}
                           </span>
                         </div>
                         <div className="flex justify-between items-center">
                           <span className="text-sm text-gray-600">+ Estimated Gas Fee:</span>
                           <span className="text-sm font-mono text-gray-500">
-                            ~{CurrencyConverter.formatCrypto(gasEstimate, artwork?.network)}
+                            ~{CurrencyConverter.formatCrypto(gasEstimate, ticket?.network)}
                           </span>
                         </div>
                         <div className="flex justify-between items-center pt-2 border-t">
                           <span className="text-sm font-medium text-gray-900">Total Required:</span>
                           <span className="text-sm font-mono font-semibold text-blue-600">
                             {CurrencyConverter.formatCrypto(
-                              (simulationResults.buyerTotal) + gasEstimate, artwork?.network
+                              (simulationResults.buyerTotal) + gasEstimate, ticket?.network
                             )}
                           </span>
                         </div>
@@ -1788,7 +1639,7 @@ const SalePage = () => {
 
               <Button
                 onClick={handlePurchase}
-                disabled={purchasing || artwork.price <= 0}
+                disabled={purchasing || ticket.price <= 0}
                 variant="contained"
                 color="primary"
                 fullWidth
@@ -1811,7 +1662,7 @@ const SalePage = () => {
                       // ✅ Calculate total amount (Sale Price + Platform Fee)
                       const totalAmount = simulationResults
                         ? (simulationResults.buyerTotal)
-                        : artwork.price;
+                        : ticket.price;
 
                       return `Purchase ${itemNameTitle} for ${formatPrice(totalAmount)} (${paymentMethod === "crypto" ? "Crypto" : "PayPal"})`;
                     })()}

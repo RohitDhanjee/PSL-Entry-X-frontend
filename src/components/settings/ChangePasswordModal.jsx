@@ -84,8 +84,8 @@ const ChangePasswordModal = ({ isOpen, onClose }) => {
                 {/* Header */}
                 <div className="flex items-center justify-between p-6 border-b border-gray-200">
                     <div className="flex items-center gap-3">
-                        <div className="p-2 bg-purple-100 rounded-lg">
-                            <Lock className="w-5 h-5 text-purple-600" />
+                        <div className="p-2 bg-emerald-100 rounded-lg">
+                            <Lock className="w-5 h-5 text-emerald-600" />
                         </div>
                         <h2 className="text-xl font-bold text-gray-900">
                             {isOAuthOnly ? 'Set Password' : 'Change Password'}
@@ -122,7 +122,7 @@ const ChangePasswordModal = ({ isOpen, onClose }) => {
                                     type={showCurrentPassword ? 'text' : 'password'}
                                     value={currentPassword}
                                     onChange={(e) => setCurrentPassword(e.target.value)}
-                                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent"
+                                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
                                     placeholder="Enter current password"
                                     required
                                 />
@@ -147,7 +147,7 @@ const ChangePasswordModal = ({ isOpen, onClose }) => {
                                 type={showNewPassword ? 'text' : 'password'}
                                 value={newPassword}
                                 onChange={(e) => setNewPassword(e.target.value)}
-                                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent"
+                                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
                                 placeholder="Enter new password"
                                 required
                             />
@@ -171,7 +171,7 @@ const ChangePasswordModal = ({ isOpen, onClose }) => {
                                 type={showConfirmPassword ? 'text' : 'password'}
                                 value={confirmPassword}
                                 onChange={(e) => setConfirmPassword(e.target.value)}
-                                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent"
+                                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
                                 placeholder="Confirm new password"
                                 required
                             />
@@ -217,7 +217,7 @@ const ChangePasswordModal = ({ isOpen, onClose }) => {
                         <button
                             type="submit"
                             disabled={loading}
-                            className="flex-1 px-4 py-2 bg-purple-600 text-white rounded-lg font-medium hover:bg-purple-700 transition-colors disabled:opacity-50"
+                            className="flex-1 px-4 py-2 bg-emerald-600 text-white rounded-lg font-medium hover:bg-emerald-700 transition-colors disabled:opacity-50"
                         >
                             {loading ? 'Saving...' : isOAuthOnly ? 'Set Password' : 'Update Password'}
                         </button>

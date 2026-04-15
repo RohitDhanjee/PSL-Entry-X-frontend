@@ -2,15 +2,21 @@ import React, { useState, useEffect, useRef, useMemo, useCallback, memo } from "
 import { Link } from "react-router-dom";
 import { useWeb3 } from "../context/Web3Context";
 import { useAuth } from "../context/AuthContext";
-import { artworksAPI, recommendationAPI } from "../services/api";
+import { ticketsAPI } from "../services/api";
+
+// Removed backend dependency for recommendations
+const recommendationAPI = {
+  getRecommendations: async () => ({ results: [] }),
+  searchArtworks: async () => { throw new Error("Semantic Search Disabled, Force Local."); },
+  trackArtworkView: async () => ({})
+};
 import {
   Palette,
+  FileText,
   Search,
-  Filter,
   ArrowRight,
   ArrowLeft,
   ShoppingCart,
-  FileText,
   Sparkles,
   History,
   TrendingUp,
@@ -28,7 +34,7 @@ import ProtectedImage from "../components/common/ProtectedImage";
 import { cacheService } from "../services/cacheService";
 
 // ✅ OPTIMIZATION: Skeleton loader for better perceived performance
-const ArtworkSkeleton = () => (
+const TicketSkeleton = () => (
   <div className="bg-white rounded-lg shadow-md overflow-hidden border border-gray-200 animate-pulse">
     <div className="bg-gradient-to-br from-gray-200 to-gray-300 h-48"></div>
     <div className="p-6">
@@ -56,11 +62,11 @@ const ArtworkSkeleton = () => (
 
 // ArtworkCard component definition - moved before Explorer component
 // ✅ OPTIMIZED: Memoized to prevent unnecessary re-renders
-const ArtworkCard = memo(({ artwork, currentAccount, isRecommended, currentUserId, selectedNetwork, isAuthenticated }) => {
+const TicketCard = memo(({ ticket, currentAccount, isRecommended, currentUserId, selectedNetwork, isAuthenticated }) => {
   // ✅ Image error state for fallback
   const [imageError, setImageError] = useState(false);
-  const isTicket = artwork?.is_psl_ticket === true;
-  const pslMeta = artwork?.psl_metadata || {};
+  const isTicket = ticket?.is_psl_ticket === true;
+  const pslMeta = ticket?.psl_metadata || {};
 
   const formatTimeTo12Hour = (rawTime) => {
     if (!rawTime || typeof rawTime !== "string") return "TBD";
@@ -98,9 +104,9 @@ const ArtworkCard = memo(({ artwork, currentAccount, isRecommended, currentUserI
   };
 
   const pslMatchSchedule = useMemo(() => {
-    let dateValue = pslMeta.match_date || artwork?.match_date || "";
-    let timeValue = pslMeta.match_time || artwork?.match_time || "";
-    const dateTimeValue = pslMeta.match_datetime || artwork?.match_datetime || "";
+    let dateValue = pslMeta.match_date || ticket?.match_date || "";
+    let timeValue = pslMeta.match_time || ticket?.match_time || "";
+    const dateTimeValue = pslMeta.match_datetime || ticket?.match_datetime || "";
 
     // Fallback: derive date/time from ISO datetime when explicit fields are missing.
     if ((!dateValue || !timeValue) && dateTimeValue) {
@@ -127,60 +133,97 @@ const ArtworkCard = memo(({ artwork, currentAccount, isRecommended, currentUserI
       date: dateValue || "TBD",
       time: formatTimeTo12Hour(timeValue),
     };
-  }, [pslMeta.match_date, pslMeta.match_time, pslMeta.match_datetime, artwork?.match_date, artwork?.match_time, artwork?.match_datetime]);
+  }, [pslMeta.match_date, pslMeta.match_time, pslMeta.match_datetime, ticket?.match_date, ticket?.match_time, ticket?.match_datetime]);
+
+  // Resale should only be shown when current owner is different from original creator.
+  const isSecondaryOwnerTicket = useMemo(() => {
+    if (typeof ticket?.is_secondary_owner === "boolean") {
+      return ticket.is_secondary_owner;
+    }
+
+    const normalize = (v) => String(v || "").trim().toLowerCase();
+
+    const creatorIdentifiers = [
+      normalize(ticket?.creator_id),
+      normalize(ticket?.creator_email),
+      normalize(ticket?.creator_address),
+    ].filter(Boolean);
+
+    const ownerIdentifiers = [
+      normalize(ticket?.owner_id),
+      normalize(ticket?.owner_email),
+      normalize(ticket?.owner_address),
+    ].filter(Boolean);
+
+    if (!creatorIdentifiers.length || !ownerIdentifiers.length) {
+      return false;
+    }
+
+    return !ownerIdentifiers.some((id) => creatorIdentifiers.includes(id));
+  }, [
+    ticket?.is_secondary_owner,
+    ticket?.creator_id,
+    ticket?.creator_email,
+    ticket?.creator_address,
+    ticket?.owner_id,
+    ticket?.owner_email,
+    ticket?.owner_address,
+  ]);
+
+  const showPslResaleListing = isTicket && ticket?.is_for_sale && isSecondaryOwnerTicket;
   
   // ✅ OPTIMIZED: Memoized ownership check
   const isOwner = useMemo(() => {
-    // If not authenticated, they cannot "own" the artwork in the context of the platform UI
+    // If not authenticated, they cannot "own" the ticket in the context of the platform UI
     if (!isAuthenticated) return false;
 
     const isCryptoOwner = 
       currentAccount &&
-      artwork.owner_address &&
-      currentAccount.toLowerCase() === artwork.owner_address.toLowerCase();
+      ticket.owner_address &&
+      currentAccount.toLowerCase() === ticket.owner_address.toLowerCase();
     
     const isPayPalOwner = 
       currentUserId &&
-      artwork.owner_id &&
-      String(currentUserId).trim() === String(artwork.owner_id).trim();
+      ticket.owner_id &&
+      String(currentUserId).trim() === String(ticket.owner_id).trim();
     
     return isCryptoOwner || isPayPalOwner;
-  }, [currentAccount, artwork.owner_address, currentUserId, artwork.owner_id, isAuthenticated]);
+  }, [currentAccount, ticket.owner_address, currentUserId, ticket.owner_id, isAuthenticated]);
 
   // ✅ OPTIMIZED: Memoized image URL
   const imageUrl = useMemo(() => {
-    const artworkId = artwork._id || artwork.id || artwork.token_id;
+    const artworkId = ticket._id || ticket.id || ticket.token_id;
     if (artworkId) {
       const baseUrl = import.meta.env.VITE_BASE_URL_BACKEND || '';
       const cleanBaseUrl = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
-      return `${cleanBaseUrl}/artwork/${artworkId}/image`;
+      return `${cleanBaseUrl}/tickets/${artworkId}/image`;
     }
     return null;
-  }, [artwork._id, artwork.id, artwork.token_id]);
+  }, [ticket._id, ticket.id, ticket.token_id]);
 
   // ✅ OPTIMIZED: Memoized price formatting
   const priceDisplay = useMemo(() => {
-    if (!artwork.price) return null;
+    if (!ticket.price) return null;
     
-    const ethPrice = artwork.price;
+    const ethPrice = ticket.price;
     const usdPrice = CurrencyConverter.ethToUsd(ethPrice);
     
     return (
       <div className="text-center">
         <p className="text-xs text-gray-500">Price</p>
         <p className="text-sm font-semibold text-gray-900">
-          {CurrencyConverter.formatCrypto(ethPrice, artwork.network)}
+          {CurrencyConverter.formatCrypto(ethPrice, ticket.network)}
         </p>
         <p className="text-xs text-gray-400">
           ≈ {CurrencyConverter.formatUsd(usdPrice)}
         </p>
       </div>
     );
-  }, [artwork.price]);
+  }, [ticket.price]);
 
   // ✅ OPTIMIZED: Memoized registration badge
   const registrationBadge = useMemo(() => {
-    const registrationMethod = ArtworkStatus.getRegistrationMethod(artwork);
+    const registrationMethod = ArtworkStatus.getRegistrationMethod(ticket);
     
     if (registrationMethod === "on-chain") {
       return (
@@ -197,14 +240,14 @@ const ArtworkCard = memo(({ artwork, currentAccount, isRecommended, currentUserI
         </span>
       );
     }
-  }, [artwork]);
+  }, [ticket]);
 
   return (
     <div className="bg-white rounded-lg shadow-md overflow-hidden border border-gray-200 hover:shadow-xl transition-all relative">
       {/* Recommended Badge - positioned on left to avoid overlap */}
       {isRecommended && (
         <div className="absolute top-2 left-2 z-30">
-          <div className="bg-gradient-to-r from-purple-600 to-purple-700 text-white px-3 py-1.5 rounded-full text-xs font-bold flex items-center shadow-lg border-2 border-white">
+          <div className="bg-gradient-to-r from-green-600 to-green-700 text-white px-3 py-1.5 rounded-full text-xs font-bold flex items-center shadow-lg border-2 border-white">
             <Sparkles className="w-3.5 h-3.5 mr-1.5 animate-pulse" />
             FOR YOU
           </div>
@@ -236,7 +279,7 @@ const ArtworkCard = memo(({ artwork, currentAccount, isRecommended, currentUserI
             {/* Protected Canvas Image */}
             <ProtectedImage
               imageUrl={imageUrl}
-              alt={artwork.title || `Artwork ${artwork.token_id}`}
+              alt={ticket.title || `Ticket ${ticket.token_id}`}
               className="w-full h-full"
               aspectRatio="auto"
               showToast={false}
@@ -256,34 +299,48 @@ const ArtworkCard = memo(({ artwork, currentAccount, isRecommended, currentUserI
         ) : (
           <div className="text-center">
             <Palette className="w-16 h-16 text-gray-400 mx-auto mb-2" />
-            <p className="text-sm text-gray-500">Artwork #{artwork.token_id}</p>
-            <p className="text-xs text-gray-400">{artwork.title}</p>
+            <p className="text-sm text-gray-500">Ticket #{ticket.token_id}</p>
+            <p className="text-xs text-gray-400">{ticket.title}</p>
           </div>
         )}
       </div>
       <div className="p-6">
         <div className="flex justify-between items-start mb-2">
           <h3 className="text-lg font-semibold text-gray-900">
-            {artwork.title || `Artwork #${artwork.token_id}`}
+            {ticket.title || `Ticket #${ticket.token_id}`}
           </h3>
-          <span
-            className={`px-2 py-1 text-xs rounded-full ${
-              artwork.is_licensed
-                ? "bg-green-100 text-green-800"
-                : "bg-gray-100 text-gray-800"
-            }`}
-          >
-            {artwork.is_licensed ? "Licensed" : "Available"}
+          <span className={`px-2 py-1 text-xs rounded-full ${
+            showPslResaleListing
+              ? "bg-emerald-100 text-emerald-700 border border-emerald-200"
+              : "bg-gray-100 text-gray-800"
+          }`}>
+            {showPslResaleListing ? "PSL Resale" : "Available"}
           </span>
         </div>
         <p className="text-sm text-gray-500 mb-4 line-clamp-2">
-          {artwork.description || "No description available"}
+          {ticket.description || "No description available"}
         </p>
+
+        {ticket.is_psl_ticket && (
+          <div className="mb-4 min-h-[32px]">
+            {showPslResaleListing ? (
+              <div className="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700">
+                <ShoppingCart className="w-3.5 h-3.5" />
+                Resale listing from owner
+              </div>
+            ) : (
+              <div className="invisible inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold">
+                <ShoppingCart className="w-3.5 h-3.5" />
+                Resale listing from owner
+              </div>
+            )}
+          </div>
+        )}
         
         {/* PSL Ticket Details */}
-        {artwork.is_psl_ticket && artwork.psl_metadata && (
-          <div className="mb-4 p-3 bg-purple-50 rounded-lg border border-purple-100">
-            <div className="flex items-center gap-2 mb-2 text-purple-700 font-semibold text-sm">
+        {ticket.is_psl_ticket && ticket.psl_metadata && (
+          <div className="mb-4 p-3 bg-green-50 rounded-lg border border-green-100">
+            <div className="flex items-center gap-2 mb-2 text-green-700 font-semibold text-sm">
               <Sparkles className="w-4 h-4" />
               <span>PSL Smart-Ticket</span>
             </div>
@@ -307,14 +364,14 @@ const ArtworkCard = memo(({ artwork, currentAccount, isRecommended, currentUserI
           <div className="text-center flex-1">
             <p className="text-xs text-gray-500">Creator</p>
             <p className="text-sm font-mono">
-              {artwork.creator_address 
-                ? `${artwork.creator_address.substring(0, 6)}...${artwork.creator_address.substring(38)}`
-                : artwork.creator_id || "N/A"}
+              {ticket.creator_address 
+                ? `${ticket.creator_address.substring(0, 6)}...${ticket.creator_address.substring(38)}`
+                : ticket.creator_id || "N/A"}
             </p>
           </div>
           
           {/* Price in the middle */}
-          {artwork.price && (
+          {ticket.price && (
             <div className="text-center flex-1 mx-6">
               {priceDisplay}
             </div>
@@ -324,8 +381,8 @@ const ArtworkCard = memo(({ artwork, currentAccount, isRecommended, currentUserI
             <div className="text-center flex-1">
               <p className="text-xs text-gray-500">Royalty</p>
               <p className="text-sm font-semibold">
-                {artwork.royalty_percentage
-                  ? `${(artwork.royalty_percentage / 100).toFixed(2)}%`
+                {ticket.royalty_percentage
+                  ? `${(ticket.royalty_percentage / 100).toFixed(2)}%`
                   : "N/A"}
               </p>
             </div>
@@ -335,37 +392,27 @@ const ArtworkCard = memo(({ artwork, currentAccount, isRecommended, currentUserI
         {/* Action Buttons */}
         <div className="flex gap-2">
           <Link
-            to={`/artwork/${artwork._id || artwork.id || artwork.token_id}`}
-            className="flex-1 inline-flex items-center justify-center text-sm font-medium text-purple-600 hover:text-purple-800 border border-purple-200 rounded-lg px-3 py-2 hover:bg-purple-50 transition-colors"
+            to={`/ticket/${ticket._id || ticket.id || ticket.token_id}`}
+            className="flex-1 inline-flex items-center justify-center text-sm font-medium text-green-600 hover:text-green-800 border border-green-200 rounded-lg px-3 py-2 hover:bg-green-50 transition-colors"
           >
             View details <ArrowRight className="w-4 h-4 ml-1" />
           </Link>
 
           {isOwner ? (
             <div className="inline-flex items-center justify-center px-3 py-2 text-sm font-medium text-blue-700 bg-blue-100 border border-blue-300 rounded-lg">
-              {isTicket ? "This is your ticket" : "This is your artwork"}
+              {isTicket ? "This is your ticket" : "This is your ticket"}
             </div>
           ) : (
             <>
               <Link
-                to={`/sale/${artwork._id || artwork.id || artwork.token_id}`}
+                to={`/sale/${ticket._id || ticket.id || ticket.token_id}`}
                 className={`inline-flex items-center justify-center px-3 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors ${isTicket ? "flex-1" : ""}`}
-                title="Purchase this artwork"
+                title="Purchase this ticket"
               >
                 <ShoppingCart className="w-4 h-4 mr-1" />
                 Buy
               </Link>
 
-              {!isTicket && (
-                <Link
-                  to={`/license/${artwork._id || artwork.id || artwork.token_id}`}
-                  className="inline-flex items-center justify-center px-3 py-2 text-sm font-medium text-white bg-purple-600 hover:bg-purple-700 rounded-lg transition-colors"
-                  title="Purchase a license for this artwork"
-                >
-                  <FileText className="w-4 h-4 mr-1" />
-                  License
-                </Link>
-              )}
             </>
           )}
         </div>
@@ -375,32 +422,35 @@ const ArtworkCard = memo(({ artwork, currentAccount, isRecommended, currentUserI
 }, (prevProps, nextProps) => {
   // ✅ Custom comparison function for better memoization
   return (
-    prevProps.artwork._id === nextProps.artwork._id &&
-    prevProps.artwork.is_for_sale === nextProps.artwork.is_for_sale &&
+    prevProps.ticket._id === nextProps.ticket._id &&
+    prevProps.ticket.is_for_sale === nextProps.ticket.is_for_sale &&
+    prevProps.ticket.is_secondary_owner === nextProps.ticket.is_secondary_owner &&
+    prevProps.ticket.owner_id === nextProps.ticket.owner_id &&
+    prevProps.ticket.owner_address === nextProps.ticket.owner_address &&
+    prevProps.ticket.creator_id === nextProps.ticket.creator_id &&
+    prevProps.ticket.creator_address === nextProps.ticket.creator_address &&
     prevProps.currentAccount === nextProps.currentAccount &&
     prevProps.currentUserId === nextProps.currentUserId &&
     prevProps.isRecommended === nextProps.isRecommended
   );
 });
 
-ArtworkCard.displayName = 'ArtworkCard';
+TicketCard.displayName = 'TicketCard';
 
 const normalizeNetworkKey = (network) => {
   const net = String(network || "").toLowerCase().trim();
 
-  if (!net) return "";
-  if (["algorand", "algo"].includes(net)) return "algorand";
+  if (!net) return "wirefluid";
   if (["wirefluid", "wire", "wire-fluid"].includes(net)) return "wirefluid";
-  if (["sepolia", "ethereum", "eth", "mainnet"].includes(net)) return "sepolia";
 
-  return net;
+  return "wirefluid";
 };
 
-const shouldShowArtworkForSelectedNetwork = (artwork, selectedNetworkKey) => {
-  if (!artwork) return false;
+const shouldShowArtworkForSelectedNetwork = (ticket, selectedNetworkKey) => {
+  if (!ticket) return false;
 
-  // Off-chain artworks should always be visible regardless of selected network.
-  if (!ArtworkStatus.isOnChainArtwork(artwork)) {
+  // Off-chain tickets should always be visible regardless of selected network.
+  if (!ArtworkStatus.isOnChainArtwork(ticket)) {
     return true;
   }
 
@@ -408,9 +458,9 @@ const shouldShowArtworkForSelectedNetwork = (artwork, selectedNetworkKey) => {
     return true;
   }
 
-  // Legacy on-chain records without explicit network are treated as Sepolia.
+  // Legacy on-chain records without explicit network are treated as WireFluid.
   const artworkNetwork = normalizeNetworkKey(
-    artwork.network || artwork.blockchain_network || artwork.chain || "sepolia"
+    ticket.network || ticket.blockchain_network || ticket.chain || "wirefluid"
   );
 
   return artworkNetwork === selectedNetworkKey;
@@ -441,20 +491,19 @@ const Explorer = () => {
       setRefreshTrigger(prev => prev + 1); // Increment to trigger re-fetch
     };
     
-    window.addEventListener('artwork-cache-invalidated', handleInvalidation);
-    return () => window.removeEventListener('artwork-cache-invalidated', handleInvalidation);
+    window.addEventListener('ticket-cache-invalidated', handleInvalidation);
+    return () => window.removeEventListener('ticket-cache-invalidated', handleInvalidation);
   }, []);
   
-  // All artworks data
-  const [allArtworks, setAllArtworks] = useState([]); // ✅ Store ALL artworks for proper reordering
+  // All tickets data
+  const [allArtworks, setAllArtworks] = useState([]); // ✅ Store ALL tickets for proper reordering
   const [recommendedArtworks, setRecommendedArtworks] = useState([]);
   
-  // Display data (reordered: recommended first + remaining artworks)
+  // Display data (reordered: recommended first + remaining tickets)
   const [displayedArtworks, setDisplayedArtworks] = useState([]);
   
   const [searchTerm, setSearchTerm] = useState("");
   const [filters, setFilters] = useState({
-    licensed: "all",
     royalty: "all",
   });
   const [viewMode, setViewMode] = useState("unified"); // "unified" or "search"
@@ -463,7 +512,7 @@ const Explorer = () => {
   const [recommendationAttempts, setRecommendationAttempts] = useState(0);
   
   // ✅ Registration method filter state (on-chain/off-chain)
-  const [activeRegistrationFilter, setActiveRegistrationFilter] = useState("all"); // "all", "on-chain", "off-chain", "psl"
+  const [activeRegistrationFilter, setActiveRegistrationFilter] = useState("psl"); // locked to "psl"
   const [artworkCounts, setArtworkCounts] = useState({ total: 0, crypto: 0, paypal: 0, psl: 0 });
   const [networkScopedTabCounts, setNetworkScopedTabCounts] = useState({
     all: null,
@@ -477,7 +526,7 @@ const Explorer = () => {
   const [pslTicketCount, setPslTicketCount] = useState(0);
 
   const selectedNetworkKey = useMemo(
-    () => normalizeNetworkKey(selectedNetwork || "sepolia"),
+    () => normalizeNetworkKey(selectedNetwork || "wirefluid"),
     [selectedNetwork]
   );
   
@@ -500,19 +549,19 @@ const Explorer = () => {
     currentPageRef.current = newPage;
   }, []);
 
-  const setAllArtworksWithRef = (artworks) => {
-    allArtworksRef.current = artworks;
-    setAllArtworks(artworks);
+  const setAllArtworksWithRef = (tickets) => {
+    allArtworksRef.current = tickets;
+    setAllArtworks(tickets);
   };
   
-  const setRecommendedArtworksWithRef = (artworks) => {
-    recommendedArtworksRef.current = artworks;
-    setRecommendedArtworks(artworks);
+  const setRecommendedArtworksWithRef = (tickets) => {
+    recommendedArtworksRef.current = tickets;
+    setRecommendedArtworks(tickets);
   };
   
   // ✅ OPTIMIZATION: Caching helper functions
   const getCacheKey = useCallback((filter) => {
-    return `${CACHE_KEY_PREFIX}${filter}_${selectedNetworkKey || 'sepolia'}_${user?.id || 'guest'}`;
+    return `${CACHE_KEY_PREFIX}${filter}_${selectedNetworkKey || 'wirefluid'}_${user?.id || 'guest'}`;
   }, [CACHE_KEY_PREFIX, selectedNetworkKey, user?.id]);
   
   const getCachedData = useCallback((filter) => {
@@ -551,7 +600,7 @@ const Explorer = () => {
         version: '1.0'
       };
       localStorage.setItem(cacheKey, JSON.stringify(cacheData));
-      console.log(`💾 Cached ${data.length} artworks: ${cacheKey}`);
+      console.log(`💾 Cached ${data.length} tickets: ${cacheKey}`);
     } catch (error) {
       console.error('❌ Cache write error:', error);
       // Clear old cache if quota exceeded
@@ -626,7 +675,7 @@ const Explorer = () => {
     return null;
   }, [user?.id, user?._id, account]);
   
-  // ✅ OPTIMIZED: Memoized recommended artwork IDs Set for O(1) lookup
+  // ✅ OPTIMIZED: Memoized recommended ticket IDs Set for O(1) lookup
   const recommendedIdsSet = useMemo(() => {
     const ids = new Set();
     recommendedArtworks.forEach(art => {
@@ -717,7 +766,7 @@ const Explorer = () => {
   ]);
 
   const activeItemLabelPlural = useMemo(
-    () => (activeRegistrationFilter === "psl" ? "tickets" : "artworks"),
+    () => (activeRegistrationFilter === "psl" ? "tickets" : "tickets"),
     [activeRegistrationFilter]
   );
 
@@ -729,13 +778,13 @@ const Explorer = () => {
     return activeRegistrationFilter;
   }, [activeRegistrationFilter, activeItemLabelPlural]);
 
-  // Fetch all artworks
-  // ✅ Fetch artwork counts - FIXED: Wrapped in useCallback
+  // Fetch all tickets
+  // ✅ Fetch ticket counts - FIXED: Wrapped in useCallback
   const fetchArtworkCounts = useCallback(async () => {
     try {
-      console.log("🔄 Fetching artwork counts...");
-      const counts = await artworksAPI.getCounts();
-      console.log("✅ Artwork counts received:", counts);
+      console.log("🔄 Fetching ticket counts...");
+      const counts = await ticketsAPI.getCounts();
+      console.log("✅ Ticket counts received:", counts);
       setArtworkCounts(counts);
       
       // ✅ Set PSL count for UI
@@ -745,13 +794,13 @@ const Explorer = () => {
       
       return counts;
     } catch (error) {
-      console.error("❌ Error fetching artwork counts:", error);
-      toast.error("Failed to load artwork counts");
+      console.error("❌ Error fetching ticket counts:", error);
+      toast.error("Failed to load ticket counts");
       return { total: 0, on_chain: 0, off_chain: 0, crypto: 0, paypal: 0 };
     }
   }, []);
 
-  // ✅ SIMPLE: Fetch ALL artworks
+  // ✅ SIMPLE: Fetch ALL tickets
   const fetchAllArtworksComplete = useCallback(async () => {
     try {
       const counts = await fetchArtworkCounts();
@@ -768,15 +817,15 @@ const Explorer = () => {
         if (activeRegistrationFilter === "on-chain") params.is_on_chain = true;
         else if (activeRegistrationFilter === "off-chain") params.is_on_chain = false;
         else if (activeRegistrationFilter === "psl") params.is_psl_ticket = true;
-        fetchPromises.push(artworksAPI.getAll(params));
+        fetchPromises.push(ticketsAPI.getAll(params));
       }
       
       const responses = await Promise.all(fetchPromises);
       let allArtworks = [];
       
       responses.forEach(response => {
-        const artworks = response?.data || response?.artworks || response?.results || (Array.isArray(response) ? response : []);
-        allArtworks = [...allArtworks, ...artworks];
+        const tickets = response?.data || response?.tickets || response?.results || (Array.isArray(response) ? response : []);
+        allArtworks = [...allArtworks, ...tickets];
       });
       
       // Filter for sale and remove duplicates
@@ -816,7 +865,7 @@ const Explorer = () => {
 
       return filteredArtworks;
     } catch (error) {
-      console.error("❌ Error fetching all artworks:", error);
+      console.error("❌ Error fetching all tickets:", error);
       return [];
     }
   }, [activeRegistrationFilter, fetchArtworkCounts, selectedNetworkKey]);
@@ -824,7 +873,7 @@ const Explorer = () => {
   // ✅ OPTIMIZED: useCallback to prevent function recreation with request deduplication
   const fetchAllArtworks = useCallback(async (page = 1, append = false) => {
     // ✅ OPTIMIZATION: Request deduplication - prevent duplicate requests
-    const requestKey = `artworks-${page}-${activeRegistrationFilter}-${selectedNetworkKey || 'sepolia'}`;
+    const requestKey = `tickets-${page}-${activeRegistrationFilter}-${selectedNetworkKey || 'wirefluid'}`;
     
     // Check if request is already in flight
     if (inFlightRequests.current.has(requestKey)) {
@@ -847,7 +896,7 @@ const Explorer = () => {
       }
       
       // Create request promise
-      const requestPromise = artworksAPI.getAll(params);
+      const requestPromise = ticketsAPI.getAll(params);
       inFlightRequests.current.set(requestKey, requestPromise);
       
       const response = await requestPromise;
@@ -856,22 +905,22 @@ const Explorer = () => {
       inFlightRequests.current.delete(requestKey);
       
       // ✅ Handle multiple response formats - simplified
-      let artworks = [];
+      let tickets = [];
       if (Array.isArray(response)) {
-        artworks = response;
+        tickets = response;
       } else if (response?.data) {
-        artworks = Array.isArray(response.data) ? response.data : [];
-      } else if (response?.artworks) {
-        artworks = Array.isArray(response.artworks) ? response.artworks : [];
+        tickets = Array.isArray(response.data) ? response.data : [];
+      } else if (response?.tickets) {
+        tickets = Array.isArray(response.tickets) ? response.tickets : [];
       } else if (response?.results) {
-        artworks = Array.isArray(response.results) ? response.results : [];
+        tickets = Array.isArray(response.results) ? response.results : [];
       }
       
       // ✅ Update pagination state
       if (response?.has_next !== undefined) {
         setHasMore(response.has_next);
       } else {
-        setHasMore(artworks.length === params.size);
+        setHasMore(tickets.length === params.size);
       }
       
       // ✅ Calculate total pages based on total count
@@ -886,10 +935,10 @@ const Explorer = () => {
         setTotalPages(calculatedPages);
       }
       
-      // ✅ Filter out artworks that are not for sale (is_for_sale = false)
+      // ✅ Filter out tickets that are not for sale (is_for_sale = false)
       // Backend should already filter, but add frontend filter as safety check
-      const artworksForSale = artworks.filter(artwork => {
-        return artwork && artwork.is_for_sale !== false && shouldShowArtworkForSelectedNetwork(artwork, selectedNetworkKey);
+      const artworksForSale = tickets.filter(ticket => {
+        return ticket && ticket.is_for_sale !== false && shouldShowArtworkForSelectedNetwork(ticket, selectedNetworkKey);
       });
       
       if (append) {
@@ -921,7 +970,7 @@ const Explorer = () => {
       
       // Only show error toast if it's not a network error or if it's a real API error
       if (error.response?.status !== 401) {
-        toast.error("Failed to load artworks. Please try refreshing the page.");
+        toast.error("Failed to load tickets. Please try refreshing the page.");
       }
       
       // Return empty array to prevent crashes
@@ -945,7 +994,7 @@ const Explorer = () => {
     }
 
     // ✅ FIXED: Prevent duplicate recommendation requests
-    const requestKey = `recommendations-${targetUserId}-${activeRegistrationFilter}-${selectedNetworkKey || 'sepolia'}`;
+    const requestKey = `recommendations-${targetUserId}-${activeRegistrationFilter}-${selectedNetworkKey || 'wirefluid'}`;
     
     // Check if request is already in flight
     if (inFlightRequests.current.has(requestKey)) {
@@ -963,9 +1012,9 @@ const Explorer = () => {
       // but it actually filters by registration_method (on-chain/off-chain)
       let registrationFilterParam = null;
       if (activeRegistrationFilter === "on-chain") {
-        registrationFilterParam = "crypto"; // Maps to on-chain artworks
+        registrationFilterParam = "crypto"; // Maps to on-chain tickets
       } else if (activeRegistrationFilter === "off-chain") {
-        registrationFilterParam = "paypal"; // Maps to off-chain artworks
+        registrationFilterParam = "paypal"; // Maps to off-chain tickets
       }
       
       const response = await recommendationAPI.getRecommendations(targetUserId, 10, registrationFilterParam);
@@ -991,29 +1040,29 @@ const Explorer = () => {
         allRecommended = response;
       }
       
-      console.log(`📊 Combined recommendations: ${allRecommended.length} artworks`);
+      console.log(`📊 Combined recommendations: ${allRecommended.length} tickets`);
       
       // ✅ STEP 1: Remove duplicates FIRST (before filtering by is_for_sale)
-      // This prevents the same artwork from being counted multiple times
+      // This prevents the same ticket from being counted multiple times
       const seenIds = new Set();
       const deduplicatedRecommended = [];
       const duplicates = [];
       
-      allRecommended.forEach((artwork, index) => {
-        if (!artwork) {
+      allRecommended.forEach((ticket, index) => {
+        if (!ticket) {
           console.warn(`⚠️ Recommendation ${index} is null/undefined`);
           return;
         }
         
         // Must have an ID to deduplicate
-        const artId = (artwork._id || artwork.id || artwork.token_id)?.toString();
+        const artId = (ticket._id || ticket.id || ticket.token_id)?.toString();
         if (!artId) {
           console.warn(`⚠️ Recommendation ${index} missing ID:`, {
-            artwork,
-            title: artwork.title,
-            _id: artwork._id,
-            id: artwork.id,
-            token_id: artwork.token_id
+            ticket,
+            title: ticket.title,
+            _id: ticket._id,
+            id: ticket.id,
+            token_id: ticket.token_id
           });
           return;
         }
@@ -1022,41 +1071,41 @@ const Explorer = () => {
           duplicates.push({
             index,
             id: artId,
-            title: artwork.title
+            title: ticket.title
           });
           console.log(`🔄 Duplicate recommendation found (removed):`, {
             id: artId,
-            title: artwork.title,
+            title: ticket.title,
             index
           });
         } else {
           seenIds.add(artId);
-          deduplicatedRecommended.push(artwork);
+          deduplicatedRecommended.push(ticket);
         }
       });
       
       if (duplicates.length > 0) {
         console.log(`🔄 Removed ${duplicates.length} duplicate recommendations:`, duplicates);
       }
-      console.log(`✅ After deduplication: ${deduplicatedRecommended.length} unique artworks`);
+      console.log(`✅ After deduplication: ${deduplicatedRecommended.length} unique tickets`);
       
-      // ✅ STEP 2: Filter out invalid artworks and ensure they're for sale
-      const validRecommended = deduplicatedRecommended.filter((artwork, index) => {
+      // ✅ STEP 2: Filter out invalid tickets and ensure they're for sale
+      const validRecommended = deduplicatedRecommended.filter((ticket, index) => {
         // Must be for sale
-        if (artwork.is_for_sale === false) {
+        if (ticket.is_for_sale === false) {
           console.warn(`🚫 Filtered out recommendation not for sale:`, {
-            id: artwork._id || artwork.id || artwork.token_id,
-            title: artwork.title,
-            is_for_sale: artwork.is_for_sale
+            id: ticket._id || ticket.id || ticket.token_id,
+            title: ticket.title,
+            is_for_sale: ticket.is_for_sale
           });
           return false;
         }
 
-        if (!shouldShowArtworkForSelectedNetwork(artwork, selectedNetworkKey)) {
+        if (!shouldShowArtworkForSelectedNetwork(ticket, selectedNetworkKey)) {
           console.warn(`🚫 Filtered out on-chain recommendation for different network:`, {
-            id: artwork._id || artwork.id || artwork.token_id,
-            title: artwork.title,
-            artwork_network: artwork.network,
+            id: ticket._id || ticket.id || ticket.token_id,
+            title: ticket.title,
+            artwork_network: ticket.network,
             selected_network: selectedNetworkKey,
           });
           return false;
@@ -1067,9 +1116,9 @@ const Explorer = () => {
       
       console.log(`✅ After validation (is_for_sale check): ${validRecommended.length} valid recommendations`);
       
-      console.log(`✅ Final unique valid recommendations: ${validRecommended.length} artworks`);
+      console.log(`✅ Final unique valid recommendations: ${validRecommended.length} tickets`);
       if (validRecommended.length > 0) {
-        console.log('🆔 Recommended artwork IDs:', validRecommended.map(a => ({
+        console.log('🆔 Recommended ticket IDs:', validRecommended.map(a => ({
           _id: a._id,
           id: a.id,
           token_id: a.token_id,
@@ -1085,13 +1134,13 @@ const Explorer = () => {
         console.log(`   Removed: ${duplicates.length} duplicates + ${filteredCount - duplicates.length} not for sale = ${filteredCount} total filtered`);
       }
       
-      // ✅ Debug: Log artwork status for recommendations
+      // ✅ Debug: Log ticket status for recommendations
       if (validRecommended.length > 0) {
         const onChainCount = validRecommended.filter(art => ArtworkStatus.isOnChainArtwork(art)).length;
         const offChainCount = validRecommended.filter(art => ArtworkStatus.isOffChainArtwork(art)).length;
         
         if (activeRegistrationFilter === "all") {
-          console.log(`🔍 Recommendations breakdown (all filter): ${onChainCount} on-chain, ${offChainCount} off-chain artworks`);
+          console.log(`🔍 Recommendations breakdown (all filter): ${onChainCount} on-chain, ${offChainCount} off-chain tickets`);
         } else {
           console.log(`🔍 Checking ${validRecommended.length} recommendations for registration filter: ${activeRegistrationFilter}`);
           console.log(`   Breakdown: ${onChainCount} on-chain, ${offChainCount} off-chain`);
@@ -1136,7 +1185,7 @@ const Explorer = () => {
     }
   }, [effectiveUserId, activeRegistrationFilter, selectedNetworkKey]);
 
-// ✅ FIXED: Reorder - recommendations first on page 1 (max 10), remaining recommended on page 2, then regular artworks
+// ✅ FIXED: Reorder - recommendations first on page 1 (max 10), remaining recommended on page 2, then regular tickets
 const reorderArtworks = useCallback((recommended, all, page = 1, maxItems = 10) => {
   const recommendedIds = new Set(recommended.map(art => (art._id || art.id)?.toString()).filter(Boolean));
   
@@ -1154,13 +1203,13 @@ const reorderArtworks = useCallback((recommended, all, page = 1, maxItems = 10) 
   
   console.log(`📊 Reordering for page ${page}: ${recommendedList.length} recommended, ${otherList.length} regular, maxItems: ${maxItems}`);
   
-  // ✅ FIXED: Page 1 - Show max 10 recommended artworks, then fill remaining slots with regular artworks
+  // ✅ FIXED: Page 1 - Show max 10 recommended tickets, then fill remaining slots with regular tickets
   if (page === 1) {
-    // Limit recommended artworks to maxItems (10)
+    // Limit recommended tickets to maxItems (10)
     const recommendedToShow = recommendedList.slice(0, maxItems);
     const recommendedRemaining = recommendedList.length - recommendedToShow.length;
     
-    // Calculate remaining slots for regular artworks
+    // Calculate remaining slots for regular tickets
     const remainingSlots = maxItems - recommendedToShow.length;
     const regularToShow = otherList.slice(0, remainingSlots);
     
@@ -1169,13 +1218,13 @@ const reorderArtworks = useCallback((recommended, all, page = 1, maxItems = 10) 
     return result;
   }
   
-  // ✅ FIXED: Page 2 - Show remaining recommended artworks (if any), then fill with regular artworks
+  // ✅ FIXED: Page 2 - Show remaining recommended tickets (if any), then fill with regular tickets
   if (page === 2) {
     const recommendedOnPage1 = Math.min(recommendedList.length, maxItems);
     const recommendedRemaining = recommendedList.length - recommendedOnPage1;
     
     if (recommendedRemaining > 0) {
-      // Show remaining recommended artworks first
+      // Show remaining recommended tickets first
       const recommendedToShow = recommendedList.slice(recommendedOnPage1, recommendedOnPage1 + recommendedRemaining);
       const remainingSlots = maxItems - recommendedToShow.length;
       const regularToShow = otherList.slice(0, remainingSlots);
@@ -1184,29 +1233,29 @@ const reorderArtworks = useCallback((recommended, all, page = 1, maxItems = 10) 
       console.log(`📄 Page 2: Showing ${recommendedToShow.length} remaining recommended + ${regularToShow.length} regular = ${result.length} total`);
       return result;
     } else {
-      // No remaining recommended, show regular artworks
+      // No remaining recommended, show regular tickets
       const regularToShow = otherList.slice(0, maxItems);
-      console.log(`📄 Page 2: No remaining recommended, showing ${regularToShow.length} regular artworks`);
+      console.log(`📄 Page 2: No remaining recommended, showing ${regularToShow.length} regular tickets`);
       return regularToShow;
     }
   }
   
-  // ✅ FIXED: Page 3+ - Calculate offset correctly including recommended artworks from previous pages
+  // ✅ FIXED: Page 3+ - Calculate offset correctly including recommended tickets from previous pages
   // Total recommended shown on page 1 and 2
   const recommendedOnPage1 = Math.min(recommendedList.length, maxItems);
   const recommendedRemaining = Math.max(0, recommendedList.length - recommendedOnPage1);
   const recommendedOnPage2 = Math.min(recommendedRemaining, maxItems);
   
-  // Regular artworks shown on page 1
+  // Regular tickets shown on page 1
   const regularOnPage1 = maxItems - recommendedOnPage1;
-  // Regular artworks shown on page 2
+  // Regular tickets shown on page 2
   const regularOnPage2 = maxItems - recommendedOnPage2;
   
-  // Calculate starting index for regular artworks on current page
+  // Calculate starting index for regular tickets on current page
   const regularStart = regularOnPage1 + regularOnPage2 + (page - 3) * maxItems;
   const regularToShow = otherList.slice(regularStart, regularStart + maxItems);
   
-  console.log(`📄 Page ${page}: Showing ${regularToShow.length} regular artworks (starting from index ${regularStart})`);
+  console.log(`📄 Page ${page}: Showing ${regularToShow.length} regular tickets (starting from index ${regularStart})`);
   return regularToShow;
 }, []);
 
@@ -1215,10 +1264,10 @@ const reorderArtworks = useCallback((recommended, all, page = 1, maxItems = 10) 
     if (!query.trim()) {
       // Reset to unified view
       setViewMode("unified");
-      // ✅ Re-fetch artworks with current registration filter when resetting from search
-      const artworks = await fetchAllArtworks(1, false);
+      // ✅ Re-fetch tickets with current registration filter when resetting from search
+      const tickets = await fetchAllArtworks(1, false);
       updatePage(1); // ✅ FIXED: Use helper to keep ref in sync
-      const reordered = reorderArtworks(recommendedArtworks, artworks, 1, itemsPerPage);
+      const reordered = reorderArtworks(recommendedArtworks, tickets, 1, itemsPerPage);
       applyFiltersToArtworks(reordered);
       return;
     }
@@ -1228,23 +1277,21 @@ const reorderArtworks = useCallback((recommended, all, page = 1, maxItems = 10) 
       const response = await recommendationAPI.searchArtworks(query, 10); // ✅ Reduced to 10 for faster search
       const searchResults = response.results || [];
       
-      // ✅ Filter out artworks that are not for sale (is_for_sale = false)
-      const searchResultsForSale = searchResults.filter(artwork => {
-        return artwork.is_for_sale !== false && shouldShowArtworkForSelectedNetwork(artwork, selectedNetworkKey);
+      // ✅ Filter out tickets that are not for sale (is_for_sale = false)
+      const searchResultsForSale = searchResults.filter(ticket => {
+        return ticket.is_for_sale !== false && shouldShowArtworkForSelectedNetwork(ticket, selectedNetworkKey);
       });
       
       setViewMode("search");
       applyFiltersToArtworks(searchResultsForSale);
       
       if (searchResults.length === 0) {
-        toast.success("No artworks found matching your search");
+        toast.success("No tickets found matching your search");
       } else {
-        toast.success(`Found ${searchResults.length} artworks`);
+        toast.success(`Found ${searchResults.length} tickets`);
       }
     } catch (error) {
-      console.error("Search failed:", error);
-      toast.error("Search failed");
-      // Fallback to local search
+      // Force fallback to lightning fast local search
       handleLocalSearch(query);
     } finally {
       setIsSearching(false);
@@ -1254,17 +1301,17 @@ const reorderArtworks = useCallback((recommended, all, page = 1, maxItems = 10) 
   // Fallback local search
   const handleLocalSearch = (query) => {
     const searchLower = query.toLowerCase();
-    const results = allArtworks.filter((artwork) => {
-      if (!artwork) return false;
+    const results = allArtworks.filter((ticket) => {
+      if (!ticket) return false;
       
-      // ✅ Filter out artworks that are not for sale (is_for_sale = false)
-      if (artwork.is_for_sale === false) return false;
-      if (!shouldShowArtworkForSelectedNetwork(artwork, selectedNetworkKey)) return false;
+      // ✅ Filter out tickets that are not for sale (is_for_sale = false)
+      if (ticket.is_for_sale === false) return false;
+      if (!shouldShowArtworkForSelectedNetwork(ticket, selectedNetworkKey)) return false;
 
-      const title = artwork.title || "";
-      const description = artwork.description || "";
-      const creator = artwork.creator_address || "";
-      const tokenId = artwork.token_id?.toString() || "";
+      const title = ticket.title || "";
+      const description = ticket.description || "";
+      const creator = ticket.creator_address || "";
+      const tokenId = ticket.token_id?.toString() || "";
 
       return (
         title.toLowerCase().includes(searchLower) ||
@@ -1278,50 +1325,50 @@ const reorderArtworks = useCallback((recommended, all, page = 1, maxItems = 10) 
     applyFiltersToArtworks(results);
     
     if (results.length === 0) {
-      toast.success("No artworks found matching your search");
+      toast.success("No tickets found matching your search");
     } else {
-      toast.success(`Found ${results.length} artworks`);
+      toast.success(`Found ${results.length} tickets`);
     }
   };
 
   // ✅ OPTIMIZED: useCallback for filter function
   // ✅ FIXED: Accept optional page parameter and skipRecommendedFilter flag to avoid double filtering
-  const applyFiltersToArtworks = useCallback((artworks, explicitPage = null, skipRecommendedFilter = false) => {
+  const applyFiltersToArtworks = useCallback((tickets, explicitPage = null, skipRecommendedFilter = false) => {
     console.log('🔍 applyFiltersToArtworks called with:', {
-      inputArtworks: artworks?.length,
+      inputArtworks: tickets?.length,
       explicitPage,
       currentPage,
       skipRecommendedFilter
     });
     
-    if (!artworks || artworks.length === 0) {
+    if (!tickets || tickets.length === 0) {
       setDisplayedArtworks([]);
       return;
     }
 
     // ✅ Use explicit page if provided, otherwise use currentPage from state
     const pageToUse = explicitPage !== null ? explicitPage : currentPage;
-    let results = artworks;
+    let results = tickets;
 
-    console.log('📊 Starting filter with:', results.length, 'artworks');
+    console.log('📊 Starting filter with:', results.length, 'tickets');
 
-    // ✅ Filter out artworks that are not for sale
-    results = results.filter(artwork => {
-      return artwork && artwork.is_for_sale !== false && shouldShowArtworkForSelectedNetwork(artwork, selectedNetworkKey);
+    // ✅ Filter out tickets that are not for sale
+    results = results.filter(ticket => {
+      return ticket && ticket.is_for_sale !== false && shouldShowArtworkForSelectedNetwork(ticket, selectedNetworkKey);
     });
     console.log('📊 After is_for_sale filter:', results.length);
     // Remove duplicates by ID (optimized with Map for O(n) instead of O(n²))
     const seenIds = new Map();
     const uniqueResults = [];
     
-    for (const artwork of results) {
-      const artId = artwork?._id || artwork?.id;
+    for (const ticket of results) {
+      const artId = ticket?._id || ticket?.id;
       if (!artId) continue;
       
       const idStr = artId.toString();
       if (!seenIds.has(idStr)) {
         seenIds.set(idStr, true);
-        uniqueResults.push(artwork);
+        uniqueResults.push(ticket);
       }
     }
     
@@ -1330,57 +1377,57 @@ const reorderArtworks = useCallback((recommended, all, page = 1, maxItems = 10) 
 
     // ✅ Registration method filter (On-chain/Off-chain)
     // Filter is already applied in fetchAllArtworks and fetchRecommendations
-    // But apply it here as a safety check for merged artworks
+    // But apply it here as a safety check for merged tickets
     // ✅ FIXED: Only preserve recommendations on page 1
     if (activeRegistrationFilter !== "all") {
       const beforeFilter = results.length;
       // ✅ OPTIMIZED: Use memoized recommendedIdsSet instead of recalculating
       const recommendedIds = recommendedIdsSet;
       
-      // Separate recommended and non-recommended artworks
+      // Separate recommended and non-recommended tickets
       const recommendedArtworksList = [];
       const otherArtworks = [];
       
-      for (const artwork of results) {
-        const artworkId = (artwork._id || artwork.id)?.toString();
+      for (const ticket of results) {
+        const artworkId = (ticket._id || ticket.id)?.toString();
         const isRecommended = artworkId && recommendedIds.has(artworkId);
         
         // ✅ FIXED: Only preserve recommendations on page 1
         if (isRecommended && pageToUse === 1) {
           // Only include recommendations on page 1 (they're already filtered by backend)
-          recommendedArtworksList.push(artwork);
-          console.log(`✅ Preserving recommended artwork on page 1: ${artwork.title || artwork._id}`, {
-            is_on_chain: artwork.is_on_chain,
-            registration_method: artwork.registration_method,
-            payment_method: artwork.payment_method,
-            isOffChain: ArtworkStatus.isOffChainArtwork(artwork),
-            isOnChain: ArtworkStatus.isOnChainArtwork(artwork)
+          recommendedArtworksList.push(ticket);
+          console.log(`✅ Preserving recommended ticket on page 1: ${ticket.title || ticket._id}`, {
+            is_on_chain: ticket.is_on_chain,
+            registration_method: ticket.registration_method,
+            payment_method: ticket.payment_method,
+            isOffChain: ArtworkStatus.isOffChainArtwork(ticket),
+            isOnChain: ArtworkStatus.isOnChainArtwork(ticket)
           });
         } else if (isRecommended && pageToUse !== 1) {
-          // ✅ FIXED: Exclude recommended artworks on page 2+
-          console.log(`🚫 Excluding recommended artwork on page ${pageToUse}: ${artwork.title || artwork._id}`);
-          continue; // Skip this artwork
+          // ✅ FIXED: Exclude recommended tickets on page 2+
+          console.log(`🚫 Excluding recommended ticket on page ${pageToUse}: ${ticket.title || ticket._id}`);
+          continue; // Skip this ticket
         } else {
-          // Filter non-recommended artworks by registration_method
+          // Filter non-recommended tickets by registration_method
           let shouldInclude = true;
           
           if (activeRegistrationFilter === "on-chain") {
-            shouldInclude = ArtworkStatus.isOnChainArtwork(artwork);
+            shouldInclude = ArtworkStatus.isOnChainArtwork(ticket);
             if (!shouldInclude) {
-              console.debug(`🚫 Filtered out off-chain artwork: ${artwork.title || artwork._id}`);
+              console.debug(`🚫 Filtered out off-chain ticket: ${ticket.title || ticket._id}`);
             }
           } else if (activeRegistrationFilter === "off-chain") {
-            shouldInclude = ArtworkStatus.isOffChainArtwork(artwork);
+            shouldInclude = ArtworkStatus.isOffChainArtwork(ticket);
             if (!shouldInclude) {
-              console.warn(`🚫 Filtered out on-chain artwork from off-chain filter: ${artwork.title || artwork._id}`, {
-                is_on_chain: artwork.is_on_chain,
-                registration_method: artwork.registration_method
+              console.warn(`🚫 Filtered out on-chain ticket from off-chain filter: ${ticket.title || ticket._id}`, {
+                is_on_chain: ticket.is_on_chain,
+                registration_method: ticket.registration_method
               });
             }
           }
           
           if (shouldInclude) {
-            otherArtworks.push(artwork);
+            otherArtworks.push(ticket);
           }
         }
       }
@@ -1392,33 +1439,26 @@ const reorderArtworks = useCallback((recommended, all, page = 1, maxItems = 10) 
       
       const afterFilter = results.length;
       if (beforeFilter !== afterFilter) {
-        console.log(`🔍 Registration filter "${activeRegistrationFilter}": ${beforeFilter} → ${afterFilter} artworks (${recommendedArtworksList.length} recommended preserved)`);
+        console.log(`🔍 Registration filter "${activeRegistrationFilter}": ${beforeFilter} → ${afterFilter} tickets (${recommendedArtworksList.length} recommended preserved)`);
       }
       
-      // Log recommended artworks count
-      console.log(`📊 Recommended artworks in results: ${recommendedArtworksList.length} out of ${recommendedIdsSet.size} total recommendations`);
+      // Log recommended tickets count
+      console.log(`📊 Recommended tickets in results: ${recommendedArtworksList.length} out of ${recommendedIdsSet.size} total recommendations`);
     } else {
       // ✅ NO FILTERING: reorderArtworks already handles excluding recommendations on page 2+
       // We're only reordering, not excluding - so don't filter here
-      // Log recommended artworks count when no filter is applied
-      const recommendedCount = results.filter(artwork => {
-        const artworkId = (artwork._id || artwork.id)?.toString();
+      // Log recommended tickets count when no filter is applied
+      const recommendedCount = results.filter(ticket => {
+        const artworkId = (ticket._id || ticket.id)?.toString();
         return artworkId && recommendedIdsSet.has(artworkId);
       }).length;
-      console.log(`📊 Recommended artworks in results (no filter): ${recommendedCount} out of ${recommendedIdsSet.size} total recommendations`);
-    }
-
-    if (filters.licensed !== "all") {
-      const isLicensed = filters.licensed === "licensed";
-      results = results.filter(
-        (artwork) => artwork?.is_licensed === isLicensed
-      );
+      console.log(`📊 Recommended tickets in results (no filter): ${recommendedCount} out of ${recommendedIdsSet.size} total recommendations`);
     }
 
     if (filters.royalty !== "all") {
-      results = results.filter((artwork) => {
-        if (!artwork || !artwork.royalty_percentage) return false;
-        const royalty = artwork.royalty_percentage / 100;
+      results = results.filter((ticket) => {
+        if (!ticket || !ticket.royalty_percentage) return false;
+        const royalty = ticket.royalty_percentage / 100;
         switch (filters.royalty) {
           case "low":
             return royalty < 5;
@@ -1443,10 +1483,10 @@ const reorderArtworks = useCallback((recommended, all, page = 1, maxItems = 10) 
       } else if (viewMode === "search") {
         // Reset to unified view
         setViewMode("unified");
-        // ✅ Re-fetch artworks with current registration filter when resetting from search
-        fetchAllArtworks(1, false).then((artworks) => {
+        // ✅ Re-fetch tickets with current registration filter when resetting from search
+        fetchAllArtworks(1, false).then((tickets) => {
           updatePage(1); // ✅ FIXED: Use helper to keep ref in sync
-          const reordered = reorderArtworks(recommendedArtworks, artworks, 1, itemsPerPage);
+          const reordered = reorderArtworks(recommendedArtworks, tickets, 1, itemsPerPage);
           applyFiltersToArtworks(reordered);
         });
       }
@@ -1485,7 +1525,7 @@ if (ENABLE_CACHING) {
       
       // Check if cache is still valid (within CACHE_DURATION)
       if (cacheAge < CACHE_DURATION && cachedArtworks && cachedArtworks.length > 0) {
-        console.log(`⚡ Using cached data: ${cachedArtworks.length} artworks (${Math.round(cacheAge / 1000)}s old)`);
+        console.log(`⚡ Using cached data: ${cachedArtworks.length} tickets (${Math.round(cacheAge / 1000)}s old)`);
         setAllArtworksWithRef(cachedArtworks);
         
         // ✅ Calculate and set totalPages from cached data
@@ -1498,7 +1538,7 @@ if (ENABLE_CACHING) {
           crypto: cachedArtworks.filter(a => ArtworkStatus.isOnChainArtwork(a)).length,
           paypal: cachedArtworks.filter(a => ArtworkStatus.isOffChainArtwork(a)).length
         });
-        console.log(`📊 Artwork counts set from cache: ${cachedArtworks.length} total`);
+        console.log(`📊 Ticket counts set from cache: ${cachedArtworks.length} total`);
         
         setIsLoading(false);
         updatePage(1);
@@ -1554,7 +1594,7 @@ if (ENABLE_CACHING) {
           if (!isMounted) return;
           
           if (firstPageArtworks && firstPageArtworks.length > 0) {
-            console.log(`✅ Fast load complete: ${firstPageArtworks.length} artworks`);
+            console.log(`✅ Fast load complete: ${firstPageArtworks.length} tickets`);
             
             // Show first page immediately
             setAllArtworksWithRef(firstPageArtworks);
@@ -1580,16 +1620,16 @@ if (ENABLE_CACHING) {
               }).catch(() => {});
             }
             
-            // ✅ OPTIMIZATION STEP 3: Background load remaining artworks (non-blocking)
+            // ✅ OPTIMIZATION STEP 3: Background load remaining tickets (non-blocking)
             if (!backgroundLoadInProgress && isMounted) {
               backgroundLoadInProgress = true;
-              console.log('🔄 Background load: Fetching all artworks...');
+              console.log('🔄 Background load: Fetching all tickets...');
               
               fetchAllArtworksComplete().then(allArtworksData => {
                 if (!isMounted) return;
                 
                 if (allArtworksData && allArtworksData.length > 0) {
-                  console.log(`✅ Background load complete: ${allArtworksData.length} total artworks`);
+                  console.log(`✅ Background load complete: ${allArtworksData.length} total tickets`);
                   
                   // Update with full dataset
                   setAllArtworksWithRef(allArtworksData);
@@ -1623,7 +1663,7 @@ if (ENABLE_CACHING) {
         if (!isMounted) return;
         
             if (allArtworksData && allArtworksData.length > 0) {
-              console.log(`✅ Fallback load complete: ${allArtworksData.length} artworks`);
+              console.log(`✅ Fallback load complete: ${allArtworksData.length} tickets`);
           setAllArtworksWithRef(allArtworksData);
               setTotalPages(Math.max(1, Math.ceil(allArtworksData.length / itemsPerPage)));
               setCachedData(filterKey, allArtworksData);
@@ -1645,8 +1685,14 @@ if (ENABLE_CACHING) {
                 }).catch(() => {});
               }
             } else {
-              // Absolutely no data available
-              throw new Error('No artworks available from API');
+              // No data is a valid state. Show empty UI instead of treating it as a fatal error.
+              setAllArtworksWithRef([]);
+              setDisplayedArtworks([]);
+              setRecommendedArtworksWithRef([]);
+              setTotalPages(1);
+              setIsLoading(false);
+              isInitialMount.current = false;
+              return;
             }
           }
         } else {
@@ -1657,7 +1703,7 @@ if (ENABLE_CACHING) {
           if (!isMounted) return;
           
           if (allArtworksData && allArtworksData.length > 0) {
-            console.log(`✅ Fallback load complete: ${allArtworksData.length} artworks`);
+            console.log(`✅ Fallback load complete: ${allArtworksData.length} tickets`);
             setAllArtworksWithRef(allArtworksData);
             setTotalPages(Math.max(1, Math.ceil(allArtworksData.length / itemsPerPage)));
             setCachedData(filterKey, allArtworksData);
@@ -1679,8 +1725,14 @@ if (ENABLE_CACHING) {
               }).catch(() => {});
             }
           } else {
-            // Absolutely no data - show error
-            throw new Error('No artworks available');
+            // No data is a valid state. Show empty UI instead of treating it as a fatal error.
+            setAllArtworksWithRef([]);
+            setDisplayedArtworks([]);
+            setRecommendedArtworksWithRef([]);
+            setTotalPages(1);
+            setIsLoading(false);
+            isInitialMount.current = false;
+            return;
           }
         }
         
@@ -1699,7 +1751,7 @@ if (ENABLE_CACHING) {
           console.log('🗑️ Clearing cache due to initialization error');
           clearCache();
           
-          toast.error('Failed to load artworks. Please refresh the page.');
+          toast.error('Failed to load tickets. Please refresh the page.');
         }
       }
     };
@@ -1783,12 +1835,12 @@ useEffect(() => {
   
 }, [user?.id, CACHE_KEY_PREFIX]);
 
-  // ✅ FIX: Force refetch if no artworks loaded after mount
+  // ✅ FIX: Force refetch if no tickets loaded after mount
   useEffect(() => {
     // Wait a bit for initial load to complete
     const timer = setTimeout(() => {
       if (allArtworks.length === 0 && !isLoading) {
-        console.warn('⚠️ No artworks loaded 3 seconds after mount, forcing refetch');
+        console.warn('⚠️ No tickets loaded 3 seconds after mount, forcing refetch');
         console.log('State check:', {
           isLoading,
           isInitialMount: isInitialMount.current,
@@ -1851,7 +1903,7 @@ useEffect(() => {
     return () => clearTimeout(timer);
   }, [user?.id, isAuthenticated, hasRecommendations]);
 
-  // ✅ Re-fetch counts, artworks, and recommendations when registration filter changes
+  // ✅ Re-fetch counts, tickets, and recommendations when registration filter changes
   useEffect(() => {
     const timer = setTimeout(() => {
     // Skip on initial mount (handled by initial load useEffect)
@@ -1860,9 +1912,9 @@ useEffect(() => {
       return;
     }
     
-    // Don't run if artworks haven't been loaded yet
+    // Don't run if tickets haven't been loaded yet
     if (allArtworks.length === 0) {
-      console.log('⏳ Artworks not loaded yet, waiting for initial load...');
+      console.log('⏳ Tickets not loaded yet, waiting for initial load...');
       return;
     }
     
@@ -1874,7 +1926,7 @@ useEffect(() => {
     }
     
     // ✅ OPTIMIZATION: Prevent concurrent filter changes
-    const filterKey = `filter-${activeRegistrationFilter}-${selectedNetworkKey || 'sepolia'}-${viewMode}`;
+    const filterKey = `filter-${activeRegistrationFilter}-${selectedNetworkKey || 'wirefluid'}-${viewMode}`;
     if (inFlightRequests.current.has(filterKey)) {
       console.log(`⏭️ Filter change already in progress: ${filterKey}`);
       return;
@@ -1920,14 +1972,14 @@ useEffect(() => {
         }
         }
         
-        // ✅ FIXED: Simplified - only fetch counts and ALL artworks (no duplicate fetching)
+        // ✅ FIXED: Simplified - only fetch counts and ALL tickets (no duplicate fetching)
         await fetchArtworkCounts();
         
-        console.log('🔄 Fetching all artworks for new filter...');
+        console.log('🔄 Fetching all tickets for new filter...');
         const allArtworksData = await fetchAllArtworksComplete();
         
         if (allArtworksData.length === 0) {
-          console.warn('⚠️ No artworks returned for filter');
+          console.warn('⚠️ No tickets returned for filter');
           setAllArtworksWithRef([]);
           setDisplayedArtworks([]);
           setTotalPages(1);
@@ -1935,12 +1987,12 @@ useEffect(() => {
           return;
         }
         
-        console.log(`📚 Fetched ${allArtworksData.length} artworks with registration filter: ${activeRegistrationFilter}`);
+        console.log(`📚 Fetched ${allArtworksData.length} tickets with registration filter: ${activeRegistrationFilter}`);
         
         // ✅ OPTIMIZATION: Cache the fetched data
         setCachedData(activeRegistrationFilter, allArtworksData);
         
-        // ✅ Update allArtworks state with all fetched artworks
+        // ✅ Update allArtworks state with all fetched tickets
         setAllArtworksWithRef(allArtworksData);
         setTotalPages(Math.max(1, Math.ceil(allArtworksData.length / itemsPerPage)));
         updatePage(1); // ✅ FIXED: Reset to page 1 when filter changes (keep ref in sync)
@@ -1948,15 +2000,15 @@ useEffect(() => {
         if (viewMode === "unified") {
           if (isAuthenticated && effectiveUserId) {
             console.log('🔄 Re-fetching recommendations for new filter...');
-            // ✅ Show artworks immediately, load recommendations in background
-            // ✅ Reorder: ALL artworks, recommendations first (NO EXCLUSIONS)
+            // ✅ Show tickets immediately, load recommendations in background
+            // ✅ Reorder: ALL tickets, recommendations first (NO EXCLUSIONS)
             const reordered = reorderArtworks([], allArtworksData, 1, itemsPerPage);
             applyFiltersToArtworks(reordered, 1);
             
             // Load recommendations in background (only for page 1)
             fetchRecommendations(effectiveUserId).then(recommended => {
               if (recommended.length > 0 && currentPageRef.current === 1) {
-                // ✅ Reorder: ALL recommendations first, then ALL other artworks (NO EXCLUSIONS)
+                // ✅ Reorder: ALL recommendations first, then ALL other tickets (NO EXCLUSIONS)
                 const reorderedWithRecs = reorderArtworks(recommended, allArtworksData, 1, itemsPerPage);
                 applyFiltersToArtworks(reorderedWithRecs, 1);
               }
@@ -1965,7 +2017,7 @@ useEffect(() => {
             });
           } else {
             // If no user or not authenticated, just re-apply filters
-            // ✅ Reorder: ALL artworks, recommendations first (if any), then all others (NO EXCLUSIONS)
+            // ✅ Reorder: ALL tickets, recommendations first (if any), then all others (NO EXCLUSIONS)
             const reordered = reorderArtworks(recommendedArtworks, allArtworksData, 1, itemsPerPage);
             applyFiltersToArtworks(reordered, 1);
           }
@@ -1985,18 +2037,18 @@ useEffect(() => {
 }, [activeRegistrationFilter, selectedNetworkKey, viewMode]); // ✅ FIXED: Removed function dependencies
 
   // Apply filters when filters (licensed/royalty) change
-  // Note: This doesn't re-fetch artworks, just re-applies the filter logic
+  // Note: This doesn't re-fetch tickets, just re-applies the filter logic
   // ✅ IMPORTANT: Only runs when filters change, NOT when page/displayedArtworks change
   // Pagination is handled by goToPage function
   useEffect(() => {
-    // Skip if no artworks loaded yet
+    // Skip if no tickets loaded yet
     if (allArtworks.length === 0) return;
     
     if (viewMode === "unified") {
       const reordered = reorderArtworks(recommendedArtworks, allArtworks, currentPage, itemsPerPage);
       applyFiltersToArtworks(reordered, currentPage);
     } else if (viewMode === "search" && displayedArtworks.length > 0) {
-      // Reapply filters to current displayed artworks
+      // Reapply filters to current displayed tickets
       applyFiltersToArtworks(displayedArtworks);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2004,7 +2056,7 @@ useEffect(() => {
 
   const resetFilters = () => {
     setSearchTerm("");
-    setFilters({ licensed: "all", royalty: "all" });
+    setFilters({ royalty: "all" });
     setViewMode("unified");
     // ✅ Always pass full recommendedArtworks - function handles page logic internally
     const reordered = reorderArtworks(recommendedArtworks, allArtworks, currentPage, itemsPerPage);
@@ -2022,7 +2074,7 @@ useEffect(() => {
   }, [effectiveUserId]);
   
   // ✅ OPTIMIZED: Navigate to specific page
-  // ✅ FIXED: Fetch additional artworks if filtering removes recommended ones
+  // ✅ FIXED: Fetch additional tickets if filtering removes recommended ones
   const goToPage = useCallback(async (page) => {
     if (isLoadingMore || page < 1 || page > totalPages || page === currentPage || viewMode !== "unified") {
       return;
@@ -2037,9 +2089,9 @@ useEffect(() => {
       const currentArtworks = allArtworksRef.current || allArtworks;
       const currentRecommended = recommendedArtworksRef.current || recommendedArtworks;
       
-      // If no artworks, fetch them
+      // If no tickets, fetch them
       if (!currentArtworks || currentArtworks.length === 0) {
-        console.log('⚠️ No artworks in state, fetching...');
+        console.log('⚠️ No tickets in state, fetching...');
         const allArtworksData = await fetchAllArtworksComplete();
         setAllArtworksWithRef(allArtworksData);
         setTotalPages(Math.max(1, Math.ceil(allArtworksData.length / itemsPerPage)));
@@ -2047,16 +2099,16 @@ useEffect(() => {
         updatePage(page);
         
         const reordered = reorderArtworks(currentRecommended || [], allArtworksData, page, itemsPerPage);
-        console.log(`📊 Reordered artworks for page ${page}: ${reordered.length} items`);
+        console.log(`📊 Reordered tickets for page ${page}: ${reordered.length} items`);
         applyFiltersToArtworks(reordered, page, false);
       } else {
-        console.log(`📄 Going to page ${page} with ${currentArtworks?.length || 0} total artworks`);
+        console.log(`📄 Going to page ${page} with ${currentArtworks?.length || 0} total tickets`);
         
         updatePage(page);
         
         // Reorder with current values
         const reordered = reorderArtworks(currentRecommended || [], currentArtworks, page, itemsPerPage);
-        console.log(`📊 Reordered artworks for page ${page}: ${reordered.length} items`);
+        console.log(`📊 Reordered tickets for page ${page}: ${reordered.length} items`);
         applyFiltersToArtworks(reordered, page, false);
       }
     } catch (error) {
@@ -2077,7 +2129,7 @@ useEffect(() => {
     fetchAllArtworksComplete
   ]); // ✅ FIXED: Using refs, so allArtworks/recommendedArtworks not needed in deps // ✅ FIXED: Using functional setState to avoid stale closures
   
-  // ✅ OPTIMIZED: Load more artworks (for infinite scroll - kept for backward compatibility)
+  // ✅ OPTIMIZED: Load more tickets (for infinite scroll - kept for backward compatibility)
   const loadMoreArtworks = useCallback(async () => {
     if (isLoadingMore || !hasMore || viewMode !== "unified") return;
     
@@ -2100,11 +2152,11 @@ useEffect(() => {
   }, [currentPage, totalPages, goToPage]);
 
   // ✅ OPTIMIZED: useCallback and useMemo for recommended check
-// ✅ FIXED: Show "FOR YOU" badge on all pages where recommended artworks appear
+// ✅ FIXED: Show "FOR YOU" badge on all pages where recommended tickets appear
 const isRecommended = useCallback((artworkId) => {
   if (!artworkId) return false;
   const artworkIdStr = artworkId.toString();
-  // Check if artwork is in recommended set (works for all pages)
+  // Check if ticket is in recommended set (works for all pages)
   const isRecommendedArtwork = recommendedIdsSet.has(artworkIdStr);
   return isRecommendedArtwork;
 }, [recommendedIdsSet]);
@@ -2141,7 +2193,7 @@ const isRecommended = useCallback((artworkId) => {
     <div className="bg-white min-h-screen">
       {/* Hero Section */}
       <div className="relative overflow-hidden">
-        <div className="absolute inset-0 bg-gradient-to-r from-purple-900 to-purple-700 opacity-90"></div>
+        <div className="absolute inset-0 bg-gradient-to-r from-green-900 to-green-700 opacity-90"></div>
         <div
           className="absolute inset-0 bg-cover bg-center opacity-20"
           style={{
@@ -2151,31 +2203,31 @@ const isRecommended = useCallback((artworkId) => {
         ></div>
         <div className="relative max-w-4xl mx-auto py-20 px-6 text-center">
           <h1 className="text-4xl font-extrabold text-white mb-4">
-            Artwork Explorer
+            Smart-Ticket Explorer
           </h1>
-          <p className="text-lg text-purple-100 max-w-2xl mx-auto">
-            Discover amazing artworks with AI-powered recommendations and search.
+          <p className="text-lg text-green-100 max-w-2xl mx-auto">
+            Discover and explore verified PSL smart-tickets on the blockchain.
           </p>
-          <p className="text-md text-purple-200 mt-2">
+          <p className="text-md text-green-200 mt-2">
             {viewMode === "search" 
               ? `Search results for "${searchTerm}"`
               : hasRecommendations
-              ? `${recommendedArtworks.length} personalized recommendations • ${activeFilterTotalCount} total ${activeItemLabelPlural} available`
+              ? `${recommendedArtworks.length} personalized recommendations • ${activeFilterTotalCount} total available`
               : isAuthenticated
-              ? `${activeFilterTotalCount} ${activeItemLabelPlural} in our collection • Explore to get recommendations!`
-              : `${activeFilterTotalCount} ${activeItemLabelPlural} in our collection • Sign in for personalized recommendations`
+              ? `${activeFilterTotalCount} tickets in our network`
+              : `${activeFilterTotalCount} tickets in our network`
             }
           </p>
 
           {isAuthenticated && (
             <div className="mt-6">
-              <Link
+              {/* <Link
                 to="/dashboard/upload"
                 className="inline-flex items-center px-8 py-3 text-lg font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors shadow-md"
               >
-                Register Artwork
+                Issue New Ticket
                 <ArrowRight className="ml-2 w-5 h-5" />
-              </Link>
+              </Link> */}
             </div>
           )}
         </div>
@@ -2184,8 +2236,8 @@ const isRecommended = useCallback((artworkId) => {
       {/* Recommendations Info Banner - Only show on page 1 */}
       {hasRecommendations && viewMode === "unified" && currentPage === 1 ? (
         <div className="max-w-6xl mx-auto px-6 mt-8 mb-4">
-          <div className="p-4 bg-purple-50 rounded-lg border border-purple-200">
-            <div className="flex items-center text-purple-800">
+          <div className="p-4 bg-green-50 rounded-lg border border-green-200">
+            <div className="flex items-center text-green-800">
               <Sparkles className="w-5 h-5 mr-2" />
               <span className="font-medium">
                 Showing {recommendedArtworks.length} personalized recommendations ({activeFilterLabel}) first, followed by other {activeItemLabelPlural}
@@ -2198,17 +2250,17 @@ const isRecommended = useCallback((artworkId) => {
       )}
 
       {/* Search + Filters */}
-      <div className="max-w-6xl mx-auto px-6 mb-8">
+      <div className="max-w-6xl mx-auto px-6 mb-8 mt-5">
         <div className="bg-white p-4 sm:p-5 rounded-xl shadow-md border border-gray-200">
           <div className="flex flex-col xl:flex-row xl:items-center gap-3">
-            <div className="relative w-full xl:w-[240px] 2xl:w-[280px] shrink-0">
+            <div className="relative w-full shrink-0">
               <div className="absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none">
               <Search className="h-5 w-5 text-gray-600" />
               </div>
               <input
                 type="text"
-                placeholder="Search by title, description, creator, or token ID..."
-                className="block w-full h-12 pl-10 pr-10 border border-gray-400 rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-purple-500"
+                placeholder="Search by venue, team, date or token ID..."
+                className="block w-full h-12 pl-10 pr-10 border border-gray-400 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-green-500"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
               />
@@ -2218,69 +2270,18 @@ const isRecommended = useCallback((artworkId) => {
                 </div>
               )}
             </div>
-
-            {/* Tab Navigation for Filters */}
-            <div className="w-full xl:flex-1 xl:min-w-0">
-              <div className="grid grid-cols-4 p-1 bg-gray-100 rounded-lg gap-1">
-                {[
-                  { id: "all", label: "All", count: tabCounts.all },
-                  { id: "on-chain", label: "On-chain", count: tabCounts.onChain },
-                  { id: "off-chain", label: "Off-chain", count: tabCounts.offChain },
-                  { id: "psl", label: "PSL", count: tabCounts.psl }
-                ].map((tab) => (
-                  <button
-                    key={tab.id}
-                    onClick={() => setActiveRegistrationFilter(tab.id)}
-                    className={`w-full px-2 py-2 text-[11px] xl:text-xs 2xl:text-sm font-medium rounded-md transition-all whitespace-nowrap ${
-                      activeRegistrationFilter === tab.id
-                        ? "bg-white text-purple-600 shadow-sm"
-                        : "text-gray-500 hover:text-gray-700 hover:bg-gray-200"
-                    }`}
-                  >
-                    {tab.label}
-                    {tab.count > 0 && <span className="ml-1 hidden 2xl:inline-flex px-1.5 py-0.5 text-xs bg-gray-200 rounded-full text-gray-600">{tab.count}</span>}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <select
-                className="text-sm border border-gray-400 rounded-md px-3 py-2 bg-white h-11 w-[145px]"
-                value={filters.licensed}
-                onChange={(e) =>
-                  setFilters({ ...filters, licensed: e.target.value })
-                }
-              >
-                <option value="all">All Licenses</option>
-                <option value="licensed">Licensed Only</option>
-                <option value="unlicensed">Unlicensed Only</option>
-              </select>
-
-              <select
-                className="text-sm border border-gray-400 rounded-md px-3 py-2 bg-white h-11 w-[145px]"
-                value={filters.royalty}
-                onChange={(e) =>
-                  setFilters({ ...filters, royalty: e.target.value })
-                }
-              >
-                <option value="all">All Royalties</option>
-                <option value="low">Low (&lt;5%)</option>
-                <option value="medium">Medium (5-15%)</option>
-                <option value="high">High (&gt;15%)</option>
-              </select>
-            </div>
           </div>
         </div>
       </div>
 
-      {/* Artwork Grid */}
+      {/* Ticket Grid */}
       <div className="max-w-7xl mx-auto px-6 pb-16">
   {/* ✅ FIXED: Show loading while data is being processed */}
   {(isLoading || (displayedArtworks.length === 0 && allArtworks.length > 0)) ? (
     ENABLE_SKELETON_UI ? (
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 mb-8">
         {[...Array(6)].map((_, i) => (
-          <ArtworkSkeleton key={`skeleton-${i}`} />
+          <TicketSkeleton key={`skeleton-${i}`} />
         ))}
       </div>
     ) : (
@@ -2299,7 +2300,7 @@ const isRecommended = useCallback((artworkId) => {
             </p>
             <button
               onClick={resetFilters}
-              className="text-purple-600 hover:text-purple-800 font-medium"
+              className="text-green-600 hover:text-green-800 font-medium"
             >
               {viewMode === "search" ? "Clear search" : "Clear all filters"}
             </button>
@@ -2307,12 +2308,12 @@ const isRecommended = useCallback((artworkId) => {
         ) : (
           <>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 mb-8">
-              {displayedArtworks.map((artwork) => {
-                const artworkId = artwork._id || artwork.id;
+              {displayedArtworks.map((ticket) => {
+                const artworkId = ticket._id || ticket.id;
                 return (
                   <div key={artworkId} onClick={() => handleArtworkClick(artworkId)}>
-                    <ArtworkCard
-                      artwork={artwork}
+                    <TicketCard
+                      ticket={ticket}
                       currentAccount={account}
                       isRecommended={isRecommended(artworkId)}
                       currentUserId={effectiveUserId}
@@ -2359,7 +2360,7 @@ const isRecommended = useCallback((artworkId) => {
                             key={1}
                             onClick={() => goToPage(1)}
                             disabled={isLoadingMore}
-                            className="px-4 py-2.5 min-w-[40px] bg-white border-2 border-gray-300 rounded-lg hover:border-purple-400 hover:bg-purple-50 disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 text-sm font-semibold text-gray-700 shadow-sm hover:shadow-md active:scale-95"
+                            className="px-4 py-2.5 min-w-[40px] bg-white border-2 border-gray-300 rounded-lg hover:border-green-400 hover:bg-green-50 disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 text-sm font-semibold text-gray-700 shadow-sm hover:shadow-md active:scale-95"
                           >
                             1
                           </button>
@@ -2382,8 +2383,8 @@ const isRecommended = useCallback((artworkId) => {
   disabled={isLoadingMore}
   className={`px-4 py-2.5 min-w-[40px] rounded-lg transition-all duration-200 text-sm font-semibold shadow-sm active:scale-95 ${
     i === currentPage
-      ? 'bg-gradient-to-br from-purple-600 to-purple-700 !text-white hover:from-purple-700 hover:to-purple-800 shadow-md ring-2 ring-purple-300 ring-offset-2'
-      : 'bg-white border-2 border-gray-300 text-gray-700 hover:border-purple-400 hover:bg-purple-50 disabled:opacity-50 disabled:cursor-not-allowed hover:shadow-md'
+      ? 'bg-gradient-to-br from-green-600 to-green-700 !text-white hover:from-green-700 hover:to-green-800 shadow-md ring-2 ring-green-300 ring-offset-2'
+      : 'bg-white border-2 border-gray-300 text-gray-700 hover:border-green-400 hover:bg-green-50 disabled:opacity-50 disabled:cursor-not-allowed hover:shadow-md'
   }`}
 >
   {i}
@@ -2405,7 +2406,7 @@ const isRecommended = useCallback((artworkId) => {
                             key={totalPages}
                             onClick={() => goToPage(totalPages)}
                             disabled={isLoadingMore}
-                            className="px-4 py-2.5 min-w-[40px] bg-white border-2 border-gray-300 rounded-lg hover:border-purple-400 hover:bg-purple-50 disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 text-sm font-semibold text-gray-700 shadow-sm hover:shadow-md active:scale-95"
+                            className="px-4 py-2.5 min-w-[40px] bg-white border-2 border-gray-300 rounded-lg hover:border-green-400 hover:bg-green-50 disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 text-sm font-semibold text-gray-700 shadow-sm hover:shadow-md active:scale-95"
                           >
                             {totalPages}
                           </button>
@@ -2428,11 +2429,11 @@ const isRecommended = useCallback((artworkId) => {
                 </div>
                 
                 {/* Pagination Info - Enhanced Styling */}
-                <div className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-purple-50 to-blue-50 rounded-lg border border-purple-200">
+                <div className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-green-50 to-blue-50 rounded-lg border border-green-200">
                   <div className="flex items-center gap-2">
-                    <div className="w-2 h-2 bg-purple-500 rounded-full animate-pulse"></div>
+                    <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse"></div>
                     <span className="text-sm font-medium text-gray-700">
-                      Page <span className="font-bold text-purple-600">{currentPage}</span> of <span className="font-bold text-purple-600">{totalPages}</span>
+                      Page <span className="font-bold text-green-600">{currentPage}</span> of <span className="font-bold text-green-600">{totalPages}</span>
                     </span>
                   </div>
                   {activeFilterTotalCount > 0 && (

@@ -1,6 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import axios from 'axios';
-import { baseURL } from '../utils/backend_url';
 
 const SettingsContext = createContext();
 
@@ -10,18 +9,25 @@ export const SettingsProvider = ({ children }) => {
   const [settings, setSettings] = useState({
     platformFee: 2.5,
     enableCrypto: true,
-    enablePayPal: true,
     loading: true
   });
 
   const fetchSettings = async () => {
     try {
-      // We will update the backend to return all these values
-      const res = await axios.get(`${baseURL}/settings/global`);
+      const apiBase = (import.meta.env.VITE_BASE_URL_BACKEND || '').replace(/\/$/, '');
+
+      // Primary endpoint lives under /tickets router in backend.
+      let res;
+      try {
+        res = await axios.get(`${apiBase}/tickets/settings/global`);
+      } catch (primaryError) {
+        // Backward compatibility fallback for older deployments.
+        res = await axios.get(`${apiBase}/settings/global`);
+      }
+
       setSettings({
         platformFee: res.data.platform_fee ?? 2.5,
         enableCrypto: res.data.enable_crypto ?? true,
-        enablePayPal: res.data.enable_paypal ?? true,
         loading: false
       });
     } catch (error) {

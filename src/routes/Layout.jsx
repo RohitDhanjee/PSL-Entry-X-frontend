@@ -74,11 +74,15 @@ const MainLayout = () => {
   useEffect(() => {
     const requestInterceptor = axios.interceptors.request.use(
       (config) => {
+        const safeConfig = config || {};
+        safeConfig.headers = safeConfig.headers || {};
+        safeConfig.method = safeConfig.method || 'get';
+
         const token = localStorage.getItem('token');
         if (token) {
-          config.headers.Authorization = `Bearer ${token}`;
+          safeConfig.headers.Authorization = `Bearer ${token}`;
         }
-        return config;
+        return safeConfig;
       },
       (error) => Promise.reject(error)
     );

@@ -41,7 +41,7 @@ const IPFSImage = ({
   ipfsUri, 
   tokenId,
   hasFallback = true,
-  alt = "Artwork", 
+  alt = "Ticket", 
   className = "",
   showRetryButton = true,
   showFallbackInfo = false,
@@ -62,7 +62,7 @@ const IPFSImage = ({
   const API_BASE = import.meta.env.VITE_BASE_URL_BACKEND;
   // Ensure API_BASE doesn't already include /api/v1, and construct fallback URL correctly
   const baseUrl = API_BASE?.endsWith('/api/v1') ? API_BASE.replace('/api/v1', '') : API_BASE;
-  const fallbackUrl = tokenId && baseUrl ? `${baseUrl}/api/v1/artwork/${tokenId}/image` : null;
+  const fallbackUrl = tokenId && baseUrl ? `${baseUrl}/api/v1/tickets/${tokenId}/image` : null;
 
   // Define tryFallback FIRST
   const tryFallback = useCallback(() => {
@@ -159,7 +159,7 @@ const IPFSImage = ({
       console.error('Fallback also failed. Check:', {
         fallbackUrl,
         'Is backend running?': 'Check http://localhost:8000',
-        'Is endpoint correct?': `/api/v1/artwork/${tokenId}/image`
+        'Is endpoint correct?': `/api/v1/tickets/${tokenId}/image`
       });
       setIsLoading(false);
       setHasError(true);
@@ -216,7 +216,7 @@ const IPFSImage = ({
         API_BASE,
         baseUrl,
         fallbackUrl,
-        'Expected URL': `http://localhost:8000/api/v1/artwork/${tokenId}/image`,
+        'Expected URL': `http://localhost:8000/api/v1/tickets/${tokenId}/image`,
         hasFallback,
         ipfsUri: ipfsUri,
         hash: hash ? `${hash.substring(0, 20)}...` : null,
@@ -298,7 +298,7 @@ const IPFSImage = ({
             ) : (
               <>
                 <Palette className="w-8 h-8 text-purple-400 mx-auto mb-2 animate-pulse" />
-                <p className="text-xs text-gray-500">Loading artwork...</p>
+                <p className="text-xs text-gray-500">Loading ticket...</p>
               </>
             )}
             {gateways.length > 1 && !usingFallback && (

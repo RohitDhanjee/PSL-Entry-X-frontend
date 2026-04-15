@@ -44,7 +44,7 @@ const Navbar = () => {
           <div className="flex justify-between h-16">
             <div className="flex items-center">
               <Link to="/" className="flex-shrink-0 flex items-center">
-                <img src="/logo.png" alt="" className="w-20 ms-1" />
+                <img src="/PSL%20Entry%20X.jpeg" alt="PSL Entry X" className="h-12 w-auto ms-1 object-contain" />
               </Link>
             </div>
             {/* Show loading state */}
@@ -64,7 +64,7 @@ const Navbar = () => {
           {/* Left side logo + nav */}
           <div className="flex items-center">
             <Link to="/" className="flex-shrink-0 flex items-center">
-              <img src="/logo.png" alt="" className="w-20 ms-1" />
+              <img src="/PSL%20Entry%20X.jpeg" alt="PSL Entry X" className="h-12 w-auto ms-1 object-contain" />
             </Link>
 
             {/* Desktop Navigation */}
@@ -73,47 +73,17 @@ const Navbar = () => {
                 to="/"
                 className={`inline-flex items-center px-1 pt-1 border-b-2 text-sm font-medium ${
                   isActive("/")
-                    ? "border-blue-800 text-gray-900"
+                    ? "border-emerald-600 text-gray-900"
                     : "border-transparent text-gray-500 hover:border-gray-300 hover:text-gray-700"
                 }`}
               >
                 Home
               </Link>
               <Link
-                to="/about"
-                className={`inline-flex items-center px-1 pt-1 border-b-2 text-sm font-medium ${
-                  isActive("/about")
-                    ? "border-blue-800 text-gray-900"
-                    : "border-transparent text-gray-500 hover:border-gray-300 hover:text-gray-700"
-                }`}
-              >
-                About
-              </Link>
-              <Link
-                to="/contact"
-                className={`inline-flex items-center px-1 pt-1 border-b-2 text-sm font-medium ${
-                  isActive("/contact")
-                    ? "border-blue-800 text-gray-900"
-                    : "border-transparent text-gray-500 hover:border-gray-300 hover:text-gray-700"
-                }`}
-              >
-                Contact
-              </Link>
-              <Link
-                to="/faqs"
-                className={`inline-flex items-center px-1 pt-1 border-b-2 text-sm font-medium ${
-                  isActive("/faqs")
-                    ? "border-blue-800 text-gray-900"
-                    : "border-transparent text-gray-500 hover:border-gray-300 hover:text-gray-700"
-                }`}
-              >
-                Faqs
-              </Link>
-              <Link
                 to="/explorer"
                 className={`inline-flex items-center px-1 pt-1 border-b-2 text-sm font-medium ${
                   isActive("/explorer")
-                    ? "border-blue-800 text-gray-900"
+                    ? "border-emerald-600 text-gray-900"
                     : "border-transparent text-gray-500 hover:border-gray-300 hover:text-gray-700"
                 }`}
               >
@@ -143,7 +113,7 @@ const Navbar = () => {
                 style={{ display: "flex", alignItems: "center", gap: "8px" }}
               >
                 <Link to="/dashboard" style={{ textDecoration: "none" }}>
-                  <Button variant="outlined" color="secondary" size="small">
+                  <Button variant="outlined" color="success" size="small">
                     Dashboard
                   </Button>
                 </Link>
@@ -159,7 +129,7 @@ const Navbar = () => {
               </div>
             ) : (
               <Link to="/auth" style={{ textDecoration: "none" }}>
-                <Button variant="contained" color="secondary" size="small">
+                <Button variant="contained" color="success" size="small">
                   Sign In
                 </Button>
               </Link>
@@ -170,7 +140,7 @@ const Navbar = () => {
           <div className="flex items-center md:hidden">
             <button
               onClick={toggleMenu}
-              className="inline-flex items-center justify-center p-2 rounded-md text-gray-400 hover:text-gray-500 hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-blue-500"
+              className="inline-flex items-center justify-center p-2 rounded-md text-gray-400 hover:text-gray-500 hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-emerald-500"
             >
               {isMenuOpen ? (
                 <X className="h-6 w-6" aria-hidden="true" />
@@ -190,47 +160,18 @@ const Navbar = () => {
               to="/"
               className={`block pl-3 pr-4 py-2 border-l-4 text-base font-medium ${
                 isActive("/")
-                  ? "border-blue-800 text-blue-800 bg-blue-50"
+                  ? "border-emerald-600 text-emerald-700 bg-emerald-50"
                   : "border-transparent text-gray-500 hover:bg-gray-50 hover:border-gray-300 hover:text-gray-700"
               }`}
               onClick={closeMenu}
             >
-              Home
-            </Link>
-            <Link
-              to="/about"
-              className={`block pl-3 pr-4 py-2 border-l-4 text-base font-medium ${
-                isActive("/about")
-                  ? "border-blue-800 text-blue-800 bg-blue-50"
-                  : "border-transparent text-gray-500 hover:bg-gray-50 hover:border-gray-300 hover:text-gray-700"
-              }`}
-              onClick={closeMenu}
-            >
-              About
-            </Link>
-            <Link
-              to="/contact"
-              className="block pl-3 pr-4 py-2 border-l-4 border-transparent text-base font-medium text-gray-500 hover:bg-gray-50 hover:border-gray-300 hover:text-gray-700"
-              onClick={closeMenu}
-            >
-              Contact
-            </Link>
-            <Link
-              to="/faqs"
-              className={`block pl-3 pr-4 py-2 border-l-4 text-base font-medium ${
-                isActive("/faqs")
-                  ? "border-blue-800 text-blue-800 bg-blue-50"
-                  : "border-transparent text-gray-500 hover:bg-gray-50 hover:border-gray-300 hover:text-gray-700"
-              }`}
-              onClick={closeMenu}
-            >
-              Faqs
+              PSL Entry X Home
             </Link>
             <Link
               to="/explorer"
               className={`block pl-3 pr-4 py-2 border-l-4 text-base font-medium ${
                 isActive("/explorer")
-                  ? "border-blue-800 text-blue-800 bg-blue-50"
+                  ? "border-emerald-600 text-emerald-700 bg-emerald-50"
                   : "border-transparent text-gray-500 hover:bg-gray-50 hover:border-gray-300 hover:text-gray-700"
               }`}
               onClick={closeMenu}
@@ -268,7 +209,7 @@ const Navbar = () => {
                     });
                   }}
                 >
-                  <Button variant="outlined" color="secondary" size="small">
+                  <Button variant="outlined" color="success" size="small">
                     Dashboard
                   </Button>
                 </Link>
@@ -286,7 +227,7 @@ const Navbar = () => {
               </>
             ) : (
               <Link to="/auth" onClick={closeMenu}>
-                <Button variant="contained" color="secondary" fullWidth>
+                <Button variant="contained" color="success" fullWidth>
                   Sign In
                 </Button>
               </Link>

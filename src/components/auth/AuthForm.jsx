@@ -148,12 +148,12 @@ const AuthForm = ({ onForgetPasswordClick, onGoogleSuccess, onGoogleError }) => 
     return (
       <div className="bg-white p-8 rounded-2xl shadow-lg w-full max-w-xl">
         <div className="text-center mb-6">
-          <div className="inline-flex items-center justify-center w-16 h-16 bg-purple-100 rounded-full mb-4">
-            <MdSecurity className="text-3xl text-purple-600" />
+          <div className="inline-flex items-center justify-center w-16 h-16 bg-emerald-100 rounded-full mb-4">
+            <MdSecurity className="text-3xl text-emerald-600" />
           </div>
-          <h1 className="text-4xl font-bold mb-2">Two-Factor Authentication</h1>
+          <h1 className="text-4xl font-bold mb-2">PSL Entry X Security Check</h1>
           <p className="text-gray-600">
-            Enter the 6-digit code from your authenticator app
+            Enter your 6-digit authenticator code to continue
           </p>
         </div>
 
@@ -161,14 +161,14 @@ const AuthForm = ({ onForgetPasswordClick, onGoogleSuccess, onGoogleError }) => 
           {/* OTP Input */}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-2">
-              Authentication Code
+              Verification Code
             </label>
             <input
               type="text"
               value={otpCode}
               onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
               placeholder="000000"
-              className="w-full px-4 py-3 border-2 border-gray-300 rounded-lg text-center text-3xl tracking-widest font-mono focus:border-purple-600 focus:outline-none"
+              className="w-full px-4 py-3 border-2 border-gray-300 rounded-lg text-center text-3xl tracking-widest font-mono focus:border-emerald-600 focus:outline-none"
               maxLength={6}
               autoFocus
               required
@@ -182,7 +182,7 @@ const AuthForm = ({ onForgetPasswordClick, onGoogleSuccess, onGoogleError }) => 
           <button
             type="submit"
             disabled={loading || otpCode.length !== 6}
-            className="bg-purple-600 hover:bg-purple-500 active:bg-purple-700 focus:ring-4 focus:ring-purple-300 text-white w-full py-3 rounded-md transition-all duration-200 ease-in-out font-medium text-lg disabled:opacity-50 disabled:cursor-not-allowed"
+            className="bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 focus:ring-4 focus:ring-emerald-300 text-white w-full py-3 rounded-md transition-all duration-200 ease-in-out font-medium text-lg disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {loading ? 'Verifying...' : 'Verify & Login'}
           </button>
@@ -192,9 +192,9 @@ const AuthForm = ({ onForgetPasswordClick, onGoogleSuccess, onGoogleError }) => 
             type="button"
             onClick={handleBack2FA}
             disabled={loading}
-            className="w-full text-purple-600 hover:text-purple-700 font-medium py-2 disabled:opacity-50"
+            className="w-full text-emerald-600 hover:text-emerald-700 font-medium py-2 disabled:opacity-50"
           >
-            ← Back to login
+            ← Back to sign in
           </button>
         </form>
 
@@ -220,18 +220,18 @@ const AuthForm = ({ onForgetPasswordClick, onGoogleSuccess, onGoogleError }) => 
         validateMessages={validateMessages}
       >
         <h1 className="text-4xl md:text-5xl font-bold text-center mb-5">
-          {authMode === 'signup' ? 'Create Account' : 'Login'}
+          {authMode === 'signup' ? 'Create PSL Entry X Account' : 'Login'}
         </h1>
 
         {authMode === 'signup' && (
           <Form.Item 
             name={['user', 'name']} 
-            label="Username" 
+            label="Fan Username" 
             rules={[{ validator: validateUsername }]}
-            help="Only letters, numbers, and underscores allowed (3-30 characters)"
+            help="Use letters, numbers, and underscores only (3-30 characters)"
           >
             <Input 
-              className="border-2 border-gray-300 focus:!border-purple-600 hover:!border-purple-600 !py-2 px-4 text-lg rounded-md" 
+              className="border-2 border-gray-300 focus:!border-emerald-600 hover:!border-emerald-600 !py-2 px-4 text-lg rounded-md" 
               placeholder="e.g., john_doe123"
             />
           </Form.Item>
@@ -242,7 +242,7 @@ const AuthForm = ({ onForgetPasswordClick, onGoogleSuccess, onGoogleError }) => 
           label="Email" 
           rules={[{ type: 'email', required: true }]}
         >
-          <Input className="focus:!border-purple-600 hover:!border-purple-600 border-2 border-gray-300 !py-2 px-4 text-lg rounded-md" />
+          <Input className="focus:!border-emerald-600 hover:!border-emerald-600 border-2 border-gray-300 !py-2 px-4 text-lg rounded-md" />
         </Form.Item>
 
         <Form.Item
@@ -258,16 +258,16 @@ const AuthForm = ({ onForgetPasswordClick, onGoogleSuccess, onGoogleError }) => 
         >
           <Input.Password
             iconRender={(visible) => (visible ? <FaUnlock color="gray" /> : <FaLock color="gray" />)}
-            className="border-2 border-gray-300 !py-2 px-4 text-lg rounded-md active:!border-purple-600 focus:!border-purple-600 hover:!border-purple-600"
+            className="border-2 border-gray-300 !py-2 px-4 text-lg rounded-md active:!border-emerald-600 focus:!border-emerald-600 hover:!border-emerald-600"
           />
         </Form.Item>
 
         <div className="text-sm flex justify-end mb-5">
           <p
             onClick={onForgetPasswordClick}
-            className="font-medium text-blue-800 hover:text-blue-700 cursor-pointer"
+            className="font-medium text-emerald-700 hover:text-emerald-600 cursor-pointer"
           >
-            Forgot your password?
+            Forgot your PSL Entry X password?
           </p>
         </div>
 
@@ -277,12 +277,12 @@ const AuthForm = ({ onForgetPasswordClick, onGoogleSuccess, onGoogleError }) => 
           <button
             type="submit"
             disabled={loading}
-            className="bg-purple-600 hover:bg-purple-500 active:bg-purple-700 focus:ring-4 focus:ring-purple-300 text-white w-full py-3 rounded-md transition-all duration-200 ease-in-out font-medium text-lg disabled:opacity-50 disabled:cursor-not-allowed"
+            className="bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 focus:ring-4 focus:ring-emerald-300 text-white w-full py-3 rounded-md transition-all duration-200 ease-in-out font-medium text-lg disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <span style={{ color: 'white' }}>
               {loading 
-                ? (authMode === 'signup' ? 'Signing up...' : 'Logging in...')
-                : (authMode === 'signup' ? 'Sign Up' : 'Login')
+                ?(authMode === 'signup' ? 'Creating account...' : 'Signing in...')
+                : (authMode === 'signup' ? 'Create PSL Entry X Account' : 'Login')
               }
             </span>
           </button>
@@ -302,7 +302,7 @@ const AuthForm = ({ onForgetPasswordClick, onGoogleSuccess, onGoogleError }) => 
             onSuccess={onGoogleSuccess}
             onError={onGoogleError}
             disabled={loading}
-            text={authMode === 'signup' ? 'Sign up with Google' : 'Continue with Google'}
+            text={authMode === 'signup' ? 'Join with Google' : 'Continue with Google'}
           />
         
         </div>
@@ -311,22 +311,22 @@ const AuthForm = ({ onForgetPasswordClick, onGoogleSuccess, onGoogleError }) => 
         <div>
           {authMode === 'signup' ? (
             <p className="text-center">
-              Already have an account?{' '}
+              Already have a PSL Entry X account?{' '}
               <span
-                className="text-purple-600 cursor-pointer hover:underline font-medium"
+                className="text-emerald-600 cursor-pointer hover:underline font-medium"
                 onClick={() => setAuthMode('login')}
               >
-                <span style={{ color: 'white' }}>Login</span>
+                Sign in
               </span>
             </p>
           ) : (
             <p className="text-center">
-              Don't have an account?{' '}
+              New to PSL Entry X?{' '}
               <span
-                className="text-purple-600 cursor-pointer hover:underline font-medium"
+                className="text-emerald-600 cursor-pointer hover:underline font-medium"
                 onClick={() => setAuthMode('signup')}
               >
-                Signup
+                Create account
               </span>
             </p>
           )}

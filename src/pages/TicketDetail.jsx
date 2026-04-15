@@ -2,14 +2,13 @@ import React, { useState, useEffect } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { useWeb3 } from "../context/Web3Context";
 import { useAuth } from "../context/AuthContext";
-import { artworksAPI, licensesAPI } from "../services/api";
+import { ticketsAPI } from "../services/api";
 import { UserIdentifier, CurrencyConverter, ArtworkStatus } from "../utils/currencyUtils";
 import {
   Palette,
   User,
   Clock,
   DollarSign,
-  Shield,
   ArrowLeft,
   Copy,
   ExternalLink,
@@ -18,7 +17,6 @@ import {
   Wallet,
   CreditCard,
   ShoppingCart,
-  FileText,
   Database,
 } from "lucide-react";
 import LoadingSpinner from "../components/common/LoadingSpinner";
@@ -70,41 +68,37 @@ const formatDateTime = (dateString) => {
   }
 };
 
+const formatTimeOnly = (dateString) => {
+  if (!dateString) return "TBD";
+
+  try {
+    const date = new Date(dateString);
+    if (isNaN(date.getTime())) {
+      return "TBD";
+    }
+    return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: true });
+  } catch (error) {
+    console.error("Error formatting time:", error, dateString);
+    return "TBD";
+  }
+};
+
 const getExplorerForNetwork = (network) => {
-  const normalized = (network || "").toLowerCase();
-
-  if (normalized === "algorand") {
-    return {
-      name: "Pera Explorer",
-      addressUrl: (address) => `https://testnet.explorer.perawallet.app/address/${address}`,
-      txUrl: (txHash) => `https://testnet.explorer.perawallet.app/tx/${txHash}`,
-    };
-  }
-
-  if (normalized === "wirefluid") {
-    return {
-      name: "WireFluid Scan",
-      addressUrl: (address) => `https://wirefluidscan.com/address/${address}`,
-      txUrl: (txHash) => `https://wirefluidscan.com/tx/${txHash}`,
-    };
-  }
-
   return {
-    name: "Etherscan",
-    addressUrl: (address) => `https://sepolia.etherscan.io/address/${address}`,
-    txUrl: (txHash) => `https://sepolia.etherscan.io/tx/${txHash}`,
+    name: "WireFluid Scan",
+    addressUrl: (address) => `https://wirefluidscan.com/address/${address}`,
+    txUrl: (txHash) => `https://wirefluidscan.com/tx/${txHash}`,
   };
 };
 
-const ArtworkDetail = () => {
+const TicketDetail = () => {
   const { artworkId } = useParams();
   const tokenId = artworkId; // Legacy alias for compatibility
   const navigate = useNavigate();
   const { account, isCorrectNetwork, selectedNetwork } = useWeb3();
   const { isAuthenticated, user } = useAuth();
   const [isLoading, setIsLoading] = useState(true);
-  const [artwork, setArtwork] = useState(null);
-  const [licenses, setLicenses] = useState([]);
+  const [ticket, setTicket] = useState(null);
   const [activeTab, setActiveTab] = useState("details");
   const [blockchainInfo, setBlockchainInfo] = useState(null);
   useImageProtection(true, artworkId);
@@ -151,24 +145,24 @@ const ArtworkDetail = () => {
 
       setIsLoading(true);
       try {
-        // ✅ Fetch both artwork and blockchain data
+        // ✅ Fetch both ticket and blockchain data
         const [artworkRes, blockchainRes] = await Promise.allSettled([
-          artworksAPI.getByTokenId(artworkId),
-          artworksAPI.getBlockchainInfo(artworkId),
+          ticketsAPI.getByTokenId(artworkId),
+          ticketsAPI.getBlockchainInfo(artworkId),
         ]);
 
         let artworkData = null;
         let blockchainData = null;
 
-        // Handle artwork data
+        // Handle ticket data
         if (artworkRes.status === "fulfilled") {
           const artworkResponse = artworkRes.value;
           if (artworkResponse && artworkResponse.data) {
             artworkData = artworkResponse.data;
-            setArtwork(artworkData);
+            setTicket(artworkData);
 
-            // ✅ Log artwork ownership data for debugging
-            console.log('📦 Artwork Data Loaded:', {
+            // ✅ Log ticket ownership data for debugging
+            console.log('📦 Ticket Data Loaded:', {
               token_id: artworkData.token_id,
               owner_id: artworkData.owner_id,
               creator_id: artworkData.creator_id,
@@ -187,12 +181,12 @@ const ArtworkDetail = () => {
               }).catch(e => console.error("Silent fail on view log:", e));
             } catch (e) {}
           } else {
-            console.error("Invalid artwork response:", artworkResponse);
-            setArtwork(null);
+            console.error("Invalid ticket response:", artworkResponse);
+            setTicket(null);
           }
         } else {
-          console.error("❌ Failed to fetch artwork:", artworkRes.reason);
-          setArtwork(null);
+          console.error("❌ Failed to fetch ticket:", artworkRes.reason);
+          setTicket(null);
         }
 
         // Handle blockchain data
@@ -212,7 +206,7 @@ const ArtworkDetail = () => {
           }
         } else {
           console.warn("⚠️ Failed to fetch blockchain data:", blockchainRes.reason);
-          // ✅ Create fallback blockchain data from artwork
+          // ✅ Create fallback blockchain data from ticket
           const fallbackBlockchainData = {
             token_id: parseInt(tokenId),
             owner: artworkData?.owner_address || artworkData?.owner_id || "Unknown",
@@ -227,40 +221,10 @@ const ArtworkDetail = () => {
           setBlockchainInfo(fallbackBlockchainData);
         }
 
-        // Fetch licenses for this artwork
-        try {
-          console.log(`🔍 Fetching licenses for artwork_id: ${artworkId}`);
-
-          const licensesResponse = await licensesAPI.getByArtwork(artworkId);
-          console.log("📋 Raw licenses response:", licensesResponse);
-
-          // Handle different response structures
-          let licensesData = [];
-
-          if (licensesResponse?.licenses && Array.isArray(licensesResponse.licenses)) {
-            licensesData = licensesResponse.licenses;
-          } else if (licensesResponse?.data?.licenses && Array.isArray(licensesResponse.data.licenses)) {
-            licensesData = licensesResponse.data.licenses;
-          } else if (Array.isArray(licensesResponse?.data)) {
-            licensesData = licensesResponse.data;
-          } else if (licensesResponse?.data?.data && Array.isArray(licensesResponse.data.data)) {
-            licensesData = licensesResponse.data.data;
-          } else if (Array.isArray(licensesResponse)) {
-            licensesData = licensesResponse;
-          } else {
-            console.warn("⚠️ Unexpected licenses response structure:", licensesResponse);
-          }
-
-          console.log(`✅ Final parsed ${licensesData.length} licenses for artwork ${artworkId}:`, licensesData);
-          setLicenses(licensesData);
-        } catch (licenseError) {
-          console.error("❌ Error fetching licenses:", licenseError);
-          setLicenses([]);
-        }
       } catch (error) {
-        console.error("Error fetching artwork:", error);
-        toast.error("Failed to load artwork details");
-        setArtwork(null);
+        console.error("Error fetching ticket:", error);
+        toast.error("Failed to load ticket details");
+        setTicket(null);
       } finally {
         setIsLoading(false);
       }
@@ -283,27 +247,27 @@ const ArtworkDetail = () => {
     return `${address.substring(0, 8)}...${address.substring(address.length - 6)}`;
   };
 
-  const explorerNetwork = (artwork?.network || blockchainInfo?.network || selectedNetwork || "sepolia").toLowerCase();
+  const explorerNetwork = (ticket?.network || blockchainInfo?.network || selectedNetwork || "wirefluid").toLowerCase();
   const explorer = getExplorerForNetwork(explorerNetwork);
 
   // ✅ Check if current user is owner (supports both crypto and PayPal users)
-  // ✅ For crypto artworks: check owner_address
-  // ✅ For PayPal artworks: check owner_id (NOT creator_id - after purchase, owner_id is updated)
-  const isOwner = isAuthenticated && artwork && (() => {
+  // ✅ For crypto tickets: check owner_address
+  // ✅ For PayPal tickets: check owner_id (NOT creator_id - after purchase, owner_id is updated)
+  const isOwner = isAuthenticated && ticket && (() => {
     if (!userIdentifier && !account) {
       return false; // No user identifier available
     }
 
     // Crypto owner check
-    const isCryptoOwner = account && artwork.owner_address &&
-      account.toLowerCase() === artwork.owner_address.toLowerCase();
+    const isCryptoOwner = account && ticket.owner_address &&
+      account.toLowerCase() === ticket.owner_address.toLowerCase();
 
     // ✅ PayPal owner check (owner_id) - this is the current owner after purchase
     // ✅ Use multiple comparison methods to handle different ID formats
     let isPayPalOwner = false;
-    if (userIdentifier && artwork.owner_id) {
+    if (userIdentifier && ticket.owner_id) {
       const userIdStr = String(userIdentifier).trim();
-      const ownerIdStr = String(artwork.owner_id).trim();
+      const ownerIdStr = String(ticket.owner_id).trim();
 
       // Direct string comparison
       isPayPalOwner = userIdStr === ownerIdStr;
@@ -324,9 +288,9 @@ const ArtworkDetail = () => {
     // ✅ Only check creator_id if owner_id is not set (initial state before first sale)
     // After purchase, owner_id will be set to buyer's ID, so creator check should not apply
     let isPayPalCreator = false;
-    if (!artwork.owner_id && userIdentifier && artwork.creator_id && artwork.payment_method === "paypal") {
+    if (!ticket.owner_id && userIdentifier && ticket.creator_id && ticket.payment_method === "paypal") {
       const userIdStr = String(userIdentifier).trim();
-      const creatorIdStr = String(artwork.creator_id).trim();
+      const creatorIdStr = String(ticket.creator_id).trim();
       isPayPalCreator = userIdStr === creatorIdStr;
 
       if (!isPayPalCreator) {
@@ -339,16 +303,16 @@ const ArtworkDetail = () => {
     const result = isCryptoOwner || isPayPalOwner || isPayPalCreator;
 
     // ✅ Enhanced debug logging
-    if (artwork) {
-      console.log("🔍 Owner Check Debug (ArtworkDetail):", {
-        artwork_id: artwork.token_id,
-        payment_method: artwork.payment_method,
+    if (ticket) {
+      console.log("🔍 Owner Check Debug (TicketDetail):", {
+        artwork_id: ticket.token_id,
+        payment_method: ticket.payment_method,
         userIdentifier: userIdentifier || 'NULL',
         userIdentifier_type: typeof userIdentifier,
-        artwork_owner_id: artwork.owner_id || 'NULL',
-        artwork_owner_id_type: typeof artwork.owner_id,
-        artwork_creator_id: artwork.creator_id || 'NULL',
-        artwork_owner_address: artwork.owner_address || 'NULL',
+        artwork_owner_id: ticket.owner_id || 'NULL',
+        artwork_owner_id_type: typeof ticket.owner_id,
+        artwork_creator_id: ticket.creator_id || 'NULL',
+        artwork_owner_address: ticket.owner_address || 'NULL',
         account: account || 'NULL',
         isCryptoOwner,
         isPayPalOwner,
@@ -356,9 +320,9 @@ const ArtworkDetail = () => {
         isOwner: result,
         comparison_details: {
           userIdStr: userIdentifier ? String(userIdentifier).trim() : 'NULL',
-          ownerIdStr: artwork.owner_id ? String(artwork.owner_id).trim() : 'NULL',
-          direct_match: userIdentifier && artwork.owner_id ?
-            String(userIdentifier).trim() === String(artwork.owner_id).trim() : false
+          ownerIdStr: ticket.owner_id ? String(ticket.owner_id).trim() : 'NULL',
+          direct_match: userIdentifier && ticket.owner_id ?
+            String(userIdentifier).trim() === String(ticket.owner_id).trim() : false
         }
       });
     }
@@ -366,15 +330,17 @@ const ArtworkDetail = () => {
     return result;
   })();
 
-  const isTicket = artwork?.is_psl_ticket === true;
-  const itemLabel = isTicket ? "Ticket" : "Artwork";
-  const itemLabelLower = isTicket ? "ticket" : "artwork";
-
-  useEffect(() => {
-    if (isTicket && activeTab === "licenses") {
-      setActiveTab("details");
-    }
-  }, [isTicket, activeTab]);
+  const isTicket = ticket?.is_psl_ticket === true;
+  const pslMeta = ticket?.psl_metadata || {};
+  const pslVenue = pslMeta.venue || "National Stadium, Karachi";
+  const pslMatchDate = pslMeta.match_date || formatDate(ticket?.match_datetime);
+  const pslMatchTime = pslMeta.match_time || formatTimeOnly(ticket?.match_datetime);
+  const pslStand = ticket?.stand || pslMeta.stand || "TBD";
+  const pslSeat = ticket?.seat_number || pslMeta.seat_number || pslMeta.seat || "TBD";
+  const accentLinkClass = isTicket ? "text-emerald-600 hover:text-emerald-800" : "text-purple-600 hover:text-purple-800";
+  const accentTabClass = isTicket ? "border-emerald-600 text-emerald-600" : "border-purple-600 text-purple-600";
+  const itemLabel = isTicket ? "Ticket" : "Ticket";
+  const itemLabelLower = isTicket ? "ticket" : "ticket";
 
   // Format price display based on user type
   const formatPrice = (price) => {
@@ -391,7 +357,7 @@ const ArtworkDetail = () => {
     return (
       <div>
         <div className="text-2xl font-bold text-green-900">
-          {CurrencyConverter.formatCrypto(price, artwork?.network)}
+          {CurrencyConverter.formatCrypto(price, ticket?.network)}
         </div>
         <div className="text-sm text-green-700 mt-1">
           ≈ {CurrencyConverter.formatUsd(usdAmount)}
@@ -400,29 +366,6 @@ const ArtworkDetail = () => {
     );
   };
 
-  // Format license fee based on user type
-  const formatLicenseFee = (license) => {
-    const fee = license.total_amount_eth || license.fee_paid || 0;
-
-    if (hasPayPal && !hasWallet) {
-      const usdAmount = CurrencyConverter.ethToUsd(fee);
-      return CurrencyConverter.formatUsd(usdAmount);
-    }
-
-    const usdAmount = CurrencyConverter.ethToUsd(fee);
-    return `${CurrencyConverter.formatCrypto(fee, artwork?.network)} (≈ ${CurrencyConverter.formatUsd(usdAmount)})`;
-  };
-
-  // Safe function to get licenses array
-  const getLicensesArray = () => {
-    if (!licenses) return [];
-    if (Array.isArray(licenses)) return licenses;
-    if (licenses.licenses && Array.isArray(licenses.licenses)) return licenses.licenses;
-    if (licenses.data && Array.isArray(licenses.data)) return licenses.data;
-    return [];
-  };
-
-  const licensesArray = getLicensesArray();
 
   if (isLoading) {
     return (
@@ -434,7 +377,7 @@ const ArtworkDetail = () => {
     );
   }
 
-  if (!artwork) {
+  if (!ticket) {
     return (
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
         <div className="text-center bg-red-50 border border-red-200 rounded-lg p-8">
@@ -447,7 +390,7 @@ const ArtworkDetail = () => {
           </p>
           <Link
             to="/explorer"
-            className="inline-flex items-center px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700"
+            className="inline-flex items-center px-4 py-2 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700"
           >
             <ArrowLeft className="w-5 h-5 mr-2" />
             Back to Explorer
@@ -463,7 +406,7 @@ const ArtworkDetail = () => {
       <div className="mb-6">
         <Link
           to="/explorer"
-          className="inline-flex items-center text-purple-600 hover:text-purple-800 font-medium"
+          className={`inline-flex items-center font-medium ${accentLinkClass}`}
         >
           <ArrowLeft className="w-5 h-5 mr-2" />
           Back to Explorer
@@ -472,21 +415,26 @@ const ArtworkDetail = () => {
 
       <div className="bg-white rounded-xl shadow-lg overflow-hidden border border-gray-200">
         {/* Header Section */}
-        <div className="p-6 border-b border-gray-200">
+        <div className={`p-6 border-b border-gray-200 ${isTicket ? "bg-gradient-to-r from-emerald-50 to-green-50" : ""}`}>
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div>
               <h1 className="text-3xl font-bold text-gray-900">
-                {artwork.title || `${itemLabel} #${artwork.token_id}`}
+                {ticket.title || `${itemLabel} #${ticket.token_id}`}
               </h1>
               <p className="text-gray-600 mt-2">
-                {isTicket ? "Ticket ID" : "Token ID"}: #{artwork.token_id}
+                {isTicket ? "Ticket ID" : "Token ID"}: #{ticket.token_id}
               </p>
+              {isTicket && (
+                <div className="mt-3 inline-flex items-center gap-2 bg-emerald-100 text-emerald-800 px-3 py-1 rounded-full text-sm font-medium border border-emerald-200">
+                  PSL Smart-Ticket
+                </div>
+              )}
               {/* ✅ Registration Method Badge */}
-              {artwork.payment_method && (
+              {ticket.payment_method && (
                 <div className="mt-3">
                   {(() => {
-                    const isOnChain = ArtworkStatus.isOnChainArtwork(artwork);
-                    const label = ArtworkStatus.getRegistrationLabel(artwork);
+                    const isOnChain = ArtworkStatus.isOnChainArtwork(ticket);
+                    const label = ArtworkStatus.getRegistrationLabel(ticket);
 
                     return isOnChain ? (
                       <div className="inline-flex items-center gap-2 bg-blue-100 text-blue-800 px-3 py-1 rounded-full text-sm font-medium">
@@ -505,25 +453,25 @@ const ArtworkDetail = () => {
             </div>
             <div className="flex items-center gap-2 flex-wrap">
               <span
-                className={`px-3 py-1 rounded-full text-sm font-medium ${artwork.is_licensed
+                className={`px-3 py-1 rounded-full text-sm font-medium ${ticket.is_licensed
                     ? "bg-green-100 text-green-800"
                     : "bg-gray-100 text-gray-800"
                   }`}
               >
-                {artwork.is_licensed ? "Licensed" : isTicket ? "Available for Purchase" : "Available for Licensing"}
+                {ticket.is_licensed ? "Licensed" : isTicket ? "Available Ticket" : "Available for Purchase"}
               </span>
               {isOwner && (
-                <span className="px-3 py-1 bg-blue-100 text-blue-800 rounded-full text-sm font-medium">
+                <span className={`px-3 py-1 rounded-full text-sm font-medium ${isTicket ? "bg-emerald-100 text-emerald-800" : "bg-blue-100 text-blue-800"}`}>
                   Your {itemLabel}
                 </span>
               )}
-              {artwork.payment_method && (
-                <span className={`px-3 py-1 rounded-full text-sm font-medium flex items-center ${artwork.payment_method === 'paypal'
+              {ticket.payment_method && (
+                <span className={`px-3 py-1 rounded-full text-sm font-medium flex items-center ${ticket.payment_method === 'paypal'
                     ? 'bg-yellow-100 text-yellow-800'
                     : 'bg-blue-100 text-blue-800'
                   }`}>
-                  {artwork.payment_method === 'paypal' ? <CreditCard className="w-3 h-3 mr-1" /> : <Wallet className="w-3 h-3 mr-1" />}
-                  {artwork.payment_method === 'paypal' ? 'PayPal' : 'Crypto'}
+                  {ticket.payment_method === 'paypal' ? <CreditCard className="w-3 h-3 mr-1" /> : <Wallet className="w-3 h-3 mr-1" />}
+                  {ticket.payment_method === 'paypal' ? 'PayPal' : 'Crypto'}
                 </span>
               )}
             </div>
@@ -547,9 +495,9 @@ const ArtworkDetail = () => {
               {(() => {
                 const baseUrl = import.meta.env.VITE_BASE_URL_BACKEND || '';
                 const cleanBaseUrl = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
-                const artworkIdForImage = artwork._id || artwork.id || artwork.token_id;
+                const artworkIdForImage = ticket._id || ticket.id || ticket.token_id;
                 const imageUrl = artworkIdForImage
-                  ? `${cleanBaseUrl}/artwork/${artworkIdForImage}/image`
+                  ? `${cleanBaseUrl}/tickets/${artworkIdForImage}/image`
                   : null;
 
                 return imageUrl ? (
@@ -565,7 +513,7 @@ const ArtworkDetail = () => {
                     {/* Protected Canvas Image */}
                     <ProtectedImage
                       imageUrl={imageUrl}
-                      alt={artwork.title || `${itemLabel} ${artwork.token_id}`}
+                      alt={ticket.title || `${itemLabel} ${ticket.token_id}`}
                       className="w-full h-full"
                       aspectRatio="square"
                       showToast={true}
@@ -592,19 +540,10 @@ const ArtworkDetail = () => {
 
             {/* Action Buttons */}
             {isAuthenticated && !isOwner && (
-              <div className={`mt-6 grid ${isTicket ? "grid-cols-1" : "grid-cols-2"} gap-3`}>
-                {!isTicket && (
-                  <Link
-                    to={`/license/${artwork._id || artwork.id}`}
-                    className="w-full flex items-center justify-center bg-purple-600 text-white px-8 py-4 rounded-xl font-bold text-lg hover:bg-purple-700 transition-all transform hover:scale-[1.02] shadow-xl hover:shadow-purple-200"
-                  >
-                    <FileText className="w-4 h-4 mr-2" />
-                    License
-                  </Link>
-                )}
+              <div className="mt-6 grid grid-cols-1 gap-3">
                 <Link
-                  to={`/sale/${artwork.token_id}`}
-                  className="flex items-center justify-center bg-blue-600 hover:bg-blue-700 text-white py-3 px-4 rounded-lg text-center font-medium transition-colors"
+                  to={`/sale/${ticket.token_id}`}
+                  className={`flex items-center justify-center text-white py-3 px-4 rounded-lg text-center font-medium transition-colors ${isTicket ? "bg-emerald-600 hover:bg-emerald-700" : "bg-blue-600 hover:bg-blue-700"}`}
                 >
                   <ShoppingCart className="w-4 h-4 mr-2" />
                   Purchase
@@ -623,7 +562,7 @@ const ArtworkDetail = () => {
                         return;
                       }
                       // Step 1: Get download token
-                      const artworkIdForDownload = artwork._id || artwork.id || artwork.token_id;
+                      const artworkIdForDownload = ticket._id || ticket.id || ticket.token_id;
                       const tokenRes = await axios.post(
                         `${API_BASE}/drm/download/${artworkIdForDownload}/token`,
                         {},
@@ -639,7 +578,7 @@ const ArtworkDetail = () => {
                       const downloadUrl = `${API_BASE}/drm/download/${artworkIdForDownload}?token=${encodeURIComponent(data.download_token)}`;
                       const a = document.createElement('a');
                       a.href = downloadUrl;
-                      a.download = `${artwork.title || 'artwork'}.jpg`;
+                      a.download = `${ticket.title || 'ticket'}.jpg`;
                       document.body.appendChild(a);
                       a.click();
                       document.body.removeChild(a);
@@ -661,10 +600,10 @@ const ArtworkDetail = () => {
             )}
             {isAuthenticated && isOwner && (
               <div className="mt-6">
-                <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+                <div className={`${isTicket ? "bg-emerald-50 border-emerald-200" : "bg-blue-50 border-blue-200"} border rounded-lg p-4`}>
                   <div className="flex items-center">
-                    <CheckCircle className="w-5 h-5 text-blue-600 mr-2" />
-                    <p className="text-blue-800 font-medium">
+                    <CheckCircle className={`w-5 h-5 mr-2 ${isTicket ? "text-emerald-600" : "text-blue-600"}`} />
+                    <p className={`${isTicket ? "text-emerald-800" : "text-blue-800"} font-medium`}>
                       This is your {itemLabelLower}. You cannot purchase your own {itemLabelLower}.
                     </p>
                   </div>
@@ -679,74 +618,55 @@ const ArtworkDetail = () => {
             <div className="flex border-b border-gray-200 mb-6">
               <button
                 className={`py-3 px-6 font-medium text-sm border-b-2 transition-colors ${activeTab === "details"
-                    ? "border-purple-600 text-purple-600"
+                    ? accentTabClass
                     : "border-transparent text-gray-500 hover:text-gray-700"
                   }`}
                 onClick={() => setActiveTab("details")}
               >
                 Details
               </button>
-              {!isTicket && (
-                <button
-                  className={`py-3 px-6 font-medium text-sm border-b-2 transition-colors ${activeTab === "licenses"
-                      ? "border-purple-600 text-purple-600"
-                      : "border-transparent text-gray-500 hover:text-gray-700"
-                    }`}
-                  onClick={() => setActiveTab("licenses")}
-                >
-                  Licenses ({licensesArray.length})
-                </button>
-              )}
             </div>
 
             {/* Details Tab */}
             {activeTab === "details" && (
               <div className="space-y-6">
                 {/* Description */}
-                {artwork.description && (
+                {ticket.description && (
                   <div>
                     <h3 className="text-lg font-semibold text-gray-900 mb-2">Description</h3>
-                    <p className="text-gray-600 leading-relaxed">{artwork.description}</p>
+                    <p className="text-gray-600 leading-relaxed">{ticket.description}</p>
+                  </div>
+                )}
+
+                {isTicket && (
+                  <div>
+                    <h3 className="text-lg font-semibold text-gray-900 mb-3">PSL Match Details</h3>
+                    <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-4">
+                      <div className="grid grid-cols-2 gap-y-2 text-sm">
+                        <span className="text-gray-600">Venue</span>
+                        <span className="font-semibold text-gray-900 text-right">{pslVenue}</span>
+                        <span className="text-gray-600">Date</span>
+                        <span className="font-semibold text-gray-900 text-right">{pslMatchDate}</span>
+                        <span className="text-gray-600">Time</span>
+                        <span className="font-semibold text-gray-900 text-right">{pslMatchTime}</span>
+                        <span className="text-gray-600">Stand</span>
+                        <span className="font-semibold text-gray-900 text-right">{pslStand}</span>
+                        <span className="text-gray-600">Seat</span>
+                        <span className="font-semibold text-gray-900 text-right">{pslSeat}</span>
+                      </div>
+                    </div>
                   </div>
                 )}
 
                 {/* Price */}
-                {artwork.price && (
+                {ticket.price && (
                   <div>
                     <h3 className="text-lg font-semibold text-gray-900 mb-3 flex items-center">
                       <DollarSign className="w-5 h-5 mr-2 text-green-600" />
                       {itemLabel} Price
                     </h3>
                     <div className="bg-green-50 rounded-lg p-4">
-                      {formatPrice(artwork.price)}
-                    </div>
-                  </div>
-                )}
-
-                {/* Available Licenses */}
-                {!isTicket && (
-                  <div>
-                    <h3 className="text-lg font-semibold text-gray-900 mb-3 flex items-center">
-                      <Shield className="w-5 h-5 mr-2 text-blue-600" />
-                      Available Licenses
-                    </h3>
-                    <div className="bg-blue-50 rounded-lg p-4">
-                      <div className="flex flex-wrap gap-2">
-                        {artwork.available_license_types?.map((type) => (
-                          <span key={type} className="px-2 py-1 bg-white border border-blue-200 rounded text-xs text-blue-800 font-medium">
-                            {type.replace(/_/g, ' ')}
-                          </span>
-                        )) || <span className="text-gray-500 text-sm">All standard licenses available</span>}
-                      </div>
-                      
-                      {artwork.responsible_use_addon?.enabled && (
-                        <div className="mt-4 p-2 bg-blue-100 border border-blue-200 rounded-lg flex items-center">
-                          <CheckCircle className="w-4 h-4 text-blue-600 mr-2" />
-                          <span className="text-sm font-semibold text-blue-800">
-                            Responsible Use Add-on Available
-                          </span>
-                        </div>
-                      )}
+                      {formatPrice(ticket.price)}
                     </div>
                   </div>
                 )}
@@ -754,26 +674,26 @@ const ArtworkDetail = () => {
                 {/* Creator Info */}
                 <div>
                   <h3 className="text-lg font-semibold text-gray-900 mb-3 flex items-center">
-                    <User className="w-5 h-5 mr-2 text-purple-600" />
+                    <User className={`w-5 h-5 mr-2 ${isTicket ? "text-emerald-600" : "text-purple-600"}`} />
                     Creator Information
                   </h3>
                   <div className="bg-gray-50 rounded-lg p-4">
-                    {/* ✅ For PayPal artworks, show name and email */}
-                    {artwork.payment_method === "paypal" && (artwork.creator_name || artwork.creator_email) ? (
+                    {/* ✅ For PayPal tickets, show name and email */}
+                    {ticket.payment_method === "paypal" && (ticket.creator_name || ticket.creator_email) ? (
                       <>
-                        {artwork.creator_name && (
+                        {ticket.creator_name && (
                           <div className="mb-3">
                             <span className="text-sm text-gray-600">Name</span>
-                            <p className="text-sm font-medium text-gray-900 mt-1">{artwork.creator_name}</p>
+                            <p className="text-sm font-medium text-gray-900 mt-1">{ticket.creator_name}</p>
                           </div>
                         )}
-                        {artwork.creator_email && (
+                        {ticket.creator_email && (
                           <div className="mb-3">
                             <span className="text-sm text-gray-600">Email</span>
                             <div className="flex items-center justify-between mt-1">
-                              <p className="text-sm text-gray-900">{artwork.creator_email}</p>
+                              <p className="text-sm text-gray-900">{ticket.creator_email}</p>
                               <button
-                                onClick={() => copyToClipboard(artwork.creator_email)}
+                                onClick={() => copyToClipboard(ticket.creator_email)}
                                 className="text-gray-400 hover:text-gray-600 transition-colors"
                                 title="Copy email"
                               >
@@ -785,14 +705,14 @@ const ArtworkDetail = () => {
                       </>
                     ) : (
                       <>
-                        {/* For crypto artworks, show wallet address */}
+                        {/* For crypto tickets, show wallet address */}
                         <div className="flex justify-between items-center mb-2">
                           <span className="text-sm text-gray-600">
                             Wallet Address
                           </span>
-                          {artwork.creator_address && (
+                          {ticket.creator_address && (
                             <button
-                              onClick={() => copyToClipboard(artwork.creator_address)}
+                              onClick={() => copyToClipboard(ticket.creator_address)}
                               className="text-gray-400 hover:text-gray-600 transition-colors"
                               title="Copy address"
                             >
@@ -801,14 +721,14 @@ const ArtworkDetail = () => {
                           )}
                         </div>
                         <p className="font-mono text-sm break-all text-gray-900">
-                          {artwork.creator_address || "N/A"}
+                          {ticket.creator_address || "N/A"}
                         </p>
-                        {artwork.creator_address && (
+                        {ticket.creator_address && (
                           <a
-                            href={explorer.addressUrl(artwork.creator_address)}
+                            href={explorer.addressUrl(ticket.creator_address)}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center text-sm text-purple-600 hover:text-purple-800 mt-2"
+                            className={`inline-flex items-center text-sm mt-2 ${accentLinkClass}`}
                           >
                             View on {explorer.name}{" "}
                             <ExternalLink className="w-4 h-4 ml-1" />
@@ -825,22 +745,22 @@ const ArtworkDetail = () => {
                     Current Owner
                   </h3>
                   <div className="bg-gray-50 rounded-lg p-4">
-                    {/* ✅ For PayPal artworks, show name and email */}
-                    {artwork.payment_method === "paypal" && (artwork.owner_name || artwork.owner_email) ? (
+                    {/* ✅ For PayPal tickets, show name and email */}
+                    {ticket.payment_method === "paypal" && (ticket.owner_name || ticket.owner_email) ? (
                       <>
-                        {artwork.owner_name && (
+                        {ticket.owner_name && (
                           <div className="mb-3">
                             <span className="text-sm text-gray-600">Name</span>
-                            <p className="text-sm font-medium text-gray-900 mt-1">{artwork.owner_name}</p>
+                            <p className="text-sm font-medium text-gray-900 mt-1">{ticket.owner_name}</p>
                           </div>
                         )}
-                        {artwork.owner_email && (
+                        {ticket.owner_email && (
                           <div className="mb-3">
                             <span className="text-sm text-gray-600">Email</span>
                             <div className="flex items-center justify-between mt-1">
-                              <p className="text-sm text-gray-900">{artwork.owner_email}</p>
+                              <p className="text-sm text-gray-900">{ticket.owner_email}</p>
                               <button
-                                onClick={() => copyToClipboard(artwork.owner_email)}
+                                onClick={() => copyToClipboard(ticket.owner_email)}
                                 className="text-gray-400 hover:text-gray-600 transition-colors"
                                 title="Copy email"
                               >
@@ -857,14 +777,14 @@ const ArtworkDetail = () => {
                       </>
                     ) : (
                       <>
-                        {/* For crypto artworks, show wallet address */}
+                        {/* For crypto tickets, show wallet address */}
                         <div className="flex justify-between items-center mb-2">
                           <span className="text-sm text-gray-600">
                             Wallet Address
                           </span>
-                          {artwork.owner_address && (
+                          {ticket.owner_address && (
                             <button
-                              onClick={() => copyToClipboard(artwork.owner_address)}
+                              onClick={() => copyToClipboard(ticket.owner_address)}
                               className="text-gray-400 hover:text-gray-600 transition-colors"
                               title="Copy address"
                             >
@@ -877,12 +797,12 @@ const ArtworkDetail = () => {
                         <p className="font-mono text-sm break-all text-gray-900">
                           {(() => {
                             // ✅ Priority: database owner_address > blockchain owner > owner_id > fallback
-                            if (artwork.owner_address) {
-                              return artwork.owner_address;
+                            if (ticket.owner_address) {
+                              return ticket.owner_address;
                             } else if (blockchainInfo?.owner && blockchainInfo.owner !== "Unknown") {
                               return blockchainInfo.owner;
-                            } else if (artwork.owner_id) {
-                              return artwork.owner_id;
+                            } else if (ticket.owner_id) {
+                              return ticket.owner_id;
                             } else {
                               return "N/A";
                             }
@@ -893,12 +813,12 @@ const ArtworkDetail = () => {
                             This is your {itemLabelLower}
                           </p>
                         )}
-                        {artwork.owner_address && (
+                        {ticket.owner_address && (
                           <a
-                            href={explorer.addressUrl(artwork.owner_address)}
+                            href={explorer.addressUrl(ticket.owner_address)}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center text-sm text-purple-600 hover:text-purple-800 mt-2"
+                            className={`inline-flex items-center text-sm mt-2 ${accentLinkClass}`}
                           >
                             View on {explorer.name}{" "}
                             <ExternalLink className="w-4 h-4 ml-1" />
@@ -922,8 +842,8 @@ const ArtworkDetail = () => {
                           Royalty Percentage
                         </span>
                         <span className="text-lg font-bold text-green-900">
-                          {artwork.royalty_percentage
-                            ? (artwork.royalty_percentage / 100).toFixed(2)
+                          {ticket.royalty_percentage
+                            ? (ticket.royalty_percentage / 100).toFixed(2)
                             : 0}
                           %
                         </span>
@@ -937,41 +857,41 @@ const ArtworkDetail = () => {
                 )}
 
                 {/* Categories */}
-                {!isTicket && (artwork.medium_category || artwork.style_category || artwork.subject_category) && (
+                {!isTicket && (ticket.medium_category || ticket.style_category || ticket.subject_category) && (
                   <div>
                     <h3 className="text-lg font-semibold text-gray-900 mb-3 flex items-center">
-                      <Palette className="w-5 h-5 mr-2 text-purple-600" />
+                      <Palette className="w-5 h-5 mr-2 text-emerald-600" />
                       Categories
                     </h3>
                     <div className="bg-gray-50 rounded-lg p-4">
                       <div className="flex flex-wrap gap-2">
-                        {artwork.medium_category && (
+                        {ticket.medium_category && (
                           <span className="px-3 py-1 bg-blue-100 text-blue-800 rounded-full text-sm font-medium">
-                            🎨 {artwork.medium_category}
+                            🎨 {ticket.medium_category}
                           </span>
                         )}
-                        {artwork.style_category && (
-                          <span className="px-3 py-1 bg-purple-100 text-purple-800 rounded-full text-sm font-medium">
-                            🖼 {artwork.style_category}
+                        {ticket.style_category && (
+                          <span className="px-3 py-1 bg-emerald-100 text-emerald-800 rounded-full text-sm font-medium">
+                            🖼 {ticket.style_category}
                           </span>
                         )}
-                        {artwork.subject_category && (
+                        {ticket.subject_category && (
                           <span className="px-3 py-1 bg-green-100 text-green-800 rounded-full text-sm font-medium">
-                            🌍 {artwork.subject_category}
+                            🌍 {ticket.subject_category}
                           </span>
                         )}
                       </div>
-                      {(artwork.other_medium || artwork.other_style || artwork.other_subject) && (
+                      {(ticket.other_medium || ticket.other_style || ticket.other_subject) && (
                         <div className="mt-3 pt-3 border-t border-gray-200">
                           <p className="text-xs text-gray-600 mb-2">Additional Details:</p>
-                          {artwork.other_medium && (
-                            <p className="text-sm text-gray-700">Medium: {artwork.other_medium}</p>
+                          {ticket.other_medium && (
+                            <p className="text-sm text-gray-700">Medium: {ticket.other_medium}</p>
                           )}
-                          {artwork.other_style && (
-                            <p className="text-sm text-gray-700">Style: {artwork.other_style}</p>
+                          {ticket.other_style && (
+                            <p className="text-sm text-gray-700">Style: {ticket.other_style}</p>
                           )}
-                          {artwork.other_subject && (
-                            <p className="text-sm text-gray-700">Subject: {artwork.other_subject}</p>
+                          {ticket.other_subject && (
+                            <p className="text-sm text-gray-700">Subject: {ticket.other_subject}</p>
                           )}
                         </div>
                       )}
@@ -987,9 +907,9 @@ const ArtworkDetail = () => {
                   <div className="bg-gray-50 rounded-lg p-4">
                     <div className="flex justify-between items-center mb-2">
                       <span className="text-sm text-gray-600">IPFS URI</span>
-                      {artwork.metadata_uri && (
+                      {ticket.metadata_uri && (
                         <button
-                          onClick={() => copyToClipboard(artwork.metadata_uri)}
+                          onClick={() => copyToClipboard(ticket.metadata_uri)}
                           className="text-gray-400 hover:text-gray-600 transition-colors"
                           title="Copy URI"
                         >
@@ -998,14 +918,14 @@ const ArtworkDetail = () => {
                       )}
                     </div>
                     <p className="font-mono text-sm break-all mb-4 text-gray-900">
-                      {artwork.metadata_uri || "N/A"}
+                      {ticket.metadata_uri || "N/A"}
                     </p>
-                    {artwork.metadata_uri?.includes("ipfs://") && (
+                    {ticket.metadata_uri?.includes("ipfs://") && (
                       <a
-                        href={`https://ipfs.io/ipfs/${artwork.metadata_uri.replace("ipfs://", "")}`}
+                        href={`https://ipfs.io/ipfs/${ticket.metadata_uri.replace("ipfs://", "")}`}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center text-sm text-purple-600 hover:text-purple-800"
+                        className={`inline-flex items-center text-sm ${accentLinkClass}`}
                       >
                         View on IPFS <ExternalLink className="w-4 h-4 ml-1" />
                       </a>
@@ -1022,7 +942,7 @@ const ArtworkDetail = () => {
                     </h3>
                     <div className="bg-blue-50 rounded-lg p-4">
                       <p className="text-sm text-blue-900">
-                        {formatDate(artwork.created_at)}
+                        {formatDate(ticket.created_at)}
                       </p>
                     </div>
                   </div>
@@ -1033,7 +953,7 @@ const ArtworkDetail = () => {
                     </h3>
                     <div className="bg-gray-50 rounded-lg p-4">
                       <p className="text-sm text-gray-900">
-                        {formatDate(artwork.updated_at)}
+                        {formatDate(ticket.updated_at)}
                       </p>
                     </div>
                   </div>
@@ -1041,125 +961,6 @@ const ArtworkDetail = () => {
               </div>
             )}
 
-            {/* Licenses Tab */}
-            {!isTicket && activeTab === "licenses" && (
-              <div>
-                {licensesArray.length === 0 ? (
-                  <div className="text-center py-8 bg-gray-50 rounded-lg">
-                    <Shield className="w-12 h-12 text-gray-400 mx-auto mb-4" />
-                    <p className="text-gray-600 mb-2">
-                      No licenses issued for this artwork yet
-                    </p>
-                    {!isOwner && isAuthenticated && (
-                      <Link
-                        to={`/license/${artwork._id || artwork.id}`}
-                        className="inline-block mt-4 px-6 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700"
-                      >
-                        Be the first to license this artwork
-                      </Link>
-                    )}
-                  </div>
-                ) : (
-                  <div className="space-y-4">
-                    {licensesArray.map((license) => (
-                      <div
-                        key={license.license_id || license.id || Math.random()}
-                        className="bg-gray-50 rounded-lg p-4 border border-gray-200 hover:border-purple-300 transition-colors"
-                      >
-                        <div className="flex justify-between items-start mb-3">
-                          <div>
-                            <h4 className="font-semibold text-gray-900">
-                              License #{license.license_id || license.id || "N/A"}
-                            </h4>
-                            <p className="text-sm text-gray-600">
-                              {license.license_type || "Standard"} License
-                            </p>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <span
-                              className={`px-2 py-1 text-xs rounded-full ${license.is_active
-                                  ? "bg-green-100 text-green-800"
-                                  : "bg-gray-100 text-gray-800"
-                                }`}
-                            >
-                              {license.is_active ? "Active" : "Inactive"}
-                            </span>
-                            {license.payment_method && (
-                              <span className={`px-2 py-1 text-xs rounded-full flex items-center ${license.payment_method === 'paypal'
-                                  ? 'bg-yellow-100 text-yellow-800'
-                                  : 'bg-blue-100 text-blue-800'
-                                }`}>
-                                {license.payment_method === 'paypal' ? <CreditCard className="w-3 h-3 mr-1" /> : <Wallet className="w-3 h-3 mr-1" />}
-                                {license.payment_method === 'paypal' ? 'PayPal' : 'Crypto'}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-4 text-sm mb-3">
-                          <div>
-                            <span className="text-gray-600">Licensee:</span>
-                            {(() => {
-                              // For PayPal/off-chain licenses, show buyer email
-                              const isPayPal = license.payment_method === "paypal";
-                              const buyerEmail = license.buyer_email;
-                              const licenseeAddress = license.licensee_address || license.buyer_address;
-
-                              if (isPayPal && buyerEmail) {
-                                return (
-                                  <p className="truncate" title={buyerEmail}>
-                                    {buyerEmail}
-                                  </p>
-                                );
-                              } else if (licenseeAddress) {
-                                return (
-                                  <p
-                                    className="font-mono truncate"
-                                    title={licenseeAddress}
-                                  >
-                                    {formatAddress(licenseeAddress)}
-                                  </p>
-                                );
-                              } else {
-                                return <p className="text-gray-400">N/A</p>;
-                              }
-                            })()}
-                          </div>
-                          {/* Expire date removed as part of Perpetual model */}
-                        </div>
-
-                        <div className="flex justify-between items-center pt-3 border-t border-gray-200">
-                          <div>
-                            <span className="text-sm text-gray-600">Fee Paid:</span>
-                            <p className="font-semibold text-gray-900">
-                              {formatLicenseFee(license)}
-                            </p>
-                          </div>
-                          {license.transaction_hash && (
-                            <a
-                              href={getExplorerForNetwork((license.network || artwork?.network || selectedNetwork || "sepolia").toLowerCase()).txUrl(license.transaction_hash)}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center text-sm text-purple-600 hover:text-purple-800"
-                            >
-                              View Transaction on {getExplorerForNetwork((license.network || artwork?.network || selectedNetwork || "sepolia").toLowerCase()).name}{" "}
-                              <ExternalLink className="w-4 h-4 ml-1" />
-                            </a>
-                          )}
-                        </div>
-
-                          <div className="mt-2 pt-2 border-t border-gray-200">
-                            <span className="text-xs text-gray-600">Duration: </span>
-                            <span className="text-xs font-medium text-gray-900">
-                              {license.duration_days >= 36500 ? "Perpetual (Unlimited)" : `${license.duration_days} days`}
-                            </span>
-                          </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
           </div>
         </div>
       </div>
@@ -1167,4 +968,4 @@ const ArtworkDetail = () => {
   );
 };
 
-export default ArtworkDetail;
+export default TicketDetail;

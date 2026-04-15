@@ -34,7 +34,7 @@ const Auth = () => {
 
   return (
     <div className="relative overflow-hidden">
-      <div className="absolute inset-0 bg-gradient-to-r from-blue-900 to-blue-700 opacity-90"></div>
+      <div className="absolute inset-0 bg-gradient-to-r from-emerald-900 to-emerald-700 opacity-90"></div>
       <div 
         className="absolute inset-0 bg-cover bg-center opacity-20" 
         style={{ backgroundImage: "url('https://images.pexels.com/photos/1616403/pexels-photo-1616403.jpeg?auto=compress&cs=tinysrgb&w=1260&h=750&dpr=2')" }}
@@ -42,12 +42,15 @@ const Auth = () => {
       <div className="relative max-w-7xl mx-auto py-24 px-4 sm:py-32 sm:px-6 lg:px-8">
         <div className="p-4 flex flex-col md:flex-row items-center justify-center gap-6">
           <div className="text-center flex flex-col items-center">
-            <img src="/logo_white.png" alt="Logo" className="mx-auto mb-6 w-80" />
+            <div className="mx-auto mb-6 rounded-2xl border border-white/30 bg-white/10 px-6 py-4 backdrop-blur-sm">
+              <p className="text-xs font-semibold tracking-[0.28em] text-emerald-200">PSL</p>
+              <p className="text-3xl font-extrabold tracking-tight text-white">ENTRY X</p>
+            </div>
             <h1 className="text-4xl font-bold text-white mb-8 -mt-6">
-              Welcome to XDRM
+              Welcome to PSL Entry X
             </h1>
             <p className="text-white max-w-xs md:max-w-md text-sm md:text-base">
-              A blockchain-powered platform that ensures your digital artwork remains yours, prevents unauthorized use, and creates ethical revenue streams.
+              Secure your PSL match tickets, reveal dynamic entry passes, and resell safely through verified on-chain ownership.
             </p>
           </div>
 

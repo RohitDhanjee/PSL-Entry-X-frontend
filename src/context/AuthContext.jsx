@@ -24,7 +24,6 @@ export const AuthProvider = ({ children }) => {
   const [token, setToken] = useState(null);
   const [loading, setLoading] = useState(false);
   const [isInitialized, setIsInitialized] = useState(false);
-  const [isPayPalConnected, setIsPayPalConnected] = useState(false);
   const [googleAuthInProgress, setGoogleAuthInProgress] = useState(false); // ✅ MOVED INSIDE COMPONENT
   const [is2FAEnabled, setIs2FAEnabled] = useState(false);
   const { account, connected, disconnectWallet: web3Disconnect } = useWeb3();
@@ -267,87 +266,17 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  // Connect PayPal
-  const connectPayPal = async (merchantId) => {
-    const currentToken = token || localStorage.getItem("token");
-    if (!currentToken) {
-      toast.error("Please log in first to connect your PayPal account");
-      return { error: "Not authenticated" };
-    }
-
-    if (!merchantId) {
-      toast.error("No merchant ID provided");
-      return { error: "No merchant ID provided" };
-    }
-
-    setLoading(true);
-    try {
-      const response = await authAPI.connectPayPal({
-        merchant_id: merchantId,
-      });
-
-      if (response.access_token) {
-        localStorage.setItem("token", response.access_token);
-        setToken(response.access_token);
-      }
-
-      if (response.user) {
-        localStorage.setItem("userData", JSON.stringify(response.user));
-        setUser(response.user);
-        setIsPayPalConnected(true);
-      }
-
-      toast.success("PayPal account connected successfully!");
-      return response;
-    } catch (error) {
-      console.error("❌ PayPal connection failed:", error);
-      toast.error("Failed to connect PayPal: " + (error.message || "Connection failed"));
-      return { error: error.message };
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Disconnect PayPal
-  const disconnectPayPal = async () => {
-    const currentToken = token || localStorage.getItem("token");
-    if (!currentToken) {
-      return;
-    }
-
-    setLoading(true);
-    try {
-      await authAPI.disconnectPayPal();
-
-      const updatedUser = {
-        ...user,
-        paypal_merchant_id: null,
-        paypal_onboarded: false,
-      };
-      localStorage.setItem("userData", JSON.stringify(updatedUser));
-      setUser(updatedUser);
-      setIsPayPalConnected(false);
-
-      toast.success("PayPal account disconnected");
-    } catch (error) {
-      console.error("❌ PayPal disconnection failed:", error);
-      toast.error("Failed to disconnect PayPal");
-    } finally {
-      setLoading(false);
-    }
-  };
-
   // Auto-link wallet
   useEffect(() => {
     const linkWalletToAccount = async () => {
       const isAuth = !!token;
       const walletConnected = connected && !!account;
-      const accountStr = typeof account === 'object' ? account.address : account;
+      const accountStr = account && typeof account === 'object' ? account.address : account;
       const userWalletStr = user?.wallet_address;
       const isWalletLinked =
         userWalletStr && accountStr && 
         userWalletStr.toLowerCase() === accountStr.toLowerCase();
-      const currentAttemptKey = `${isAuth}-${walletConnected}-${account}-${user?.wallet_address}`;
+      const currentAttemptKey = `${isAuth}-${walletConnected}-${accountStr || ''}-${user?.wallet_address || ''}`;
 
       if (lastAutoLinkAttempt.current === currentAttemptKey) {
         return;
@@ -569,15 +498,6 @@ export const AuthProvider = ({ children }) => {
     !!user?.wallet_address &&
     (typeof account === 'string' ? user.wallet_address.toLowerCase() === account.toLowerCase() : user.wallet_address.toLowerCase() === account.address?.toLowerCase());
 
-  // Check PayPal connection
-  useEffect(() => {
-    if (user?.paypal_merchant_id && user?.paypal_onboarded) {
-      setIsPayPalConnected(true);
-    } else {
-      setIsPayPalConnected(false);
-    }
-  }, [user]);
-
     // ✅ NEW: Refresh 2FA status
   const refresh2FAStatus = async () => {
     if (user && token) {
@@ -632,12 +552,9 @@ export const AuthProvider = ({ children }) => {
     is2FAEnabled, // ✅ ADD THIS
     isAuthenticated: isInitialized && !!token,
     isWalletConnected,
-    isPayPalConnected,
-    isFullyConnected: !!token && (isWalletConnected || isPayPalConnected),
+    isFullyConnected: !!token && isWalletConnected,
     loginWithCredentials,
     connectWallet,
-    connectPayPal,
-    disconnectPayPal,
     logout,
     refresh2FAStatus, // ✅ NEW: Expose refresh function
     getCurrentUser,

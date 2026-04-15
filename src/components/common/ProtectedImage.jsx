@@ -18,7 +18,7 @@ const ProtectedImage = ({
   const handleContextMenu = (e) => {
     // Allow right-click but show message
     if (showToast) {
-      toast('Save Image option is disabled to protect artwork', {
+      toast('Save Image option is disabled to protect ticket', {
         duration: 2000,
         icon: '🔒',
       });

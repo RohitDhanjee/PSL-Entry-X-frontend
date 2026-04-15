@@ -1,24 +1,15 @@
 import React, { useState,useEffect } from 'react';
 import { Outlet, Link, useLocation } from 'react-router-dom';
-import { 
-  LayoutDashboard, 
-  Image, 
-  FileText, 
-  AlertTriangle, 
-  Wallet, 
-  Upload, 
-  Settings, 
-  LogOut, 
-  Menu, 
-  X, 
-  Users,
+import {
+  LayoutDashboard,
+  Settings,
+  Menu,
+  X,
   Ticket,
-  Scan
+  Scan,
+  UploadCloud
 } from 'lucide-react';
 import { useAuth } from '../../../context/AuthContext';
-import { BsController } from 'react-icons/bs';
-
-
 const ArtistDash = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const location = useLocation();
@@ -26,7 +17,7 @@ const ArtistDash = () => {
   const isAdmin=window.location.href.includes('/admin')
   
   // Authorized PSL Issuers (Same as in UploadArtworks)
-  const AUTHORIZED_PSL_ISSUERS = ["rohitdhanjee25@gmail.com", "admin@xdrm.com"];
+  const AUTHORIZED_PSL_ISSUERS = ["rohitdhanjee25@gmail.com", "admin@pslentryx.com"];
   const isAuthorizedIssuer = user && AUTHORIZED_PSL_ISSUERS.includes(user.email?.toLowerCase());
 
   
@@ -54,26 +45,16 @@ useEffect(() => {
       icon: <LayoutDashboard className="h-5 w-5" />
     },
     {
-      name: 'My Artworks',
-      path: '/dashboard/artworks',
-      icon: <Image className="h-5 w-5" />
-    },
-    {
-      name: 'Upload Artwork',
-      path: '/dashboard/upload',
-      icon: <Upload className="h-5 w-5" />
-    },
-    {
-      name: 'Licenses',
-      path: '/dashboard/licenses',
-      icon: <FileText className="h-5 w-5" />
-    },
-    {
       name: 'PSL Tickets',
       path: '/dashboard/psl-tickets',
-      icon: <Ticket className="h-5 w-5" />,
-      badge: 'DEMO'
+      icon: <Ticket className="h-5 w-5" />
     },
+    ...(isAuthorizedIssuer ? [{
+      name: 'Upload PSL',
+      path: '/dashboard/upload',
+      icon: <UploadCloud className="h-5 w-5" />,
+      badge: 'ISSUER'
+    }] : []),
     ...(isAuthorizedIssuer ? [{
       name: 'Gate Scanner',
       path: '/dashboard/gate-scanner',
@@ -81,50 +62,13 @@ useEffect(() => {
       badge: 'STAFF'
     }] : []),
     {
-
-      name: 'Piracy Alerts',
-      path: '/dashboard/piracy',
-      icon: <AlertTriangle className="h-5 w-5" />
-    },
-    {
-      name: 'Wallet & Royalties',
-      path: '/dashboard/wallet',
-      icon: <Wallet className="h-5 w-5" />
-    },
-    {
       name: 'Settings',
       path: '/dashboard/settings',
       icon: <Settings className="h-5 w-5" />
     }
   ];
-  const adminNavItems = [
-    {
-      name: 'Dashboard',
-      path: '/admin',
-      icon: <LayoutDashboard className="h-5 w-5" />
-    },
-    {
-      name: 'Control Artworks',
-      path: '/admin/control',
-      icon: <BsController className="h-5 w-5" />
-    },
-    {
-      name: 'Users Management',
-      path: '/admin/users',
-      icon: <Users className="h-5 w-5" />
-    },
-     {
-      name: 'Admin Management',
-      path: '/admin/admin-management',
-      icon: <Users className="h-5 w-5" />
-    },
-    {
-      name: 'Settings',
-      path: '/admin/settings',
-      icon: <Settings className="h-5 w-5" />
-    }
-  ];
-  const items=!isAdmin? navItems:adminNavItems
+
+  const items = navItems;
   return (
     <div className="min-h-screen flex bg-gray-50">
       {/* Mobile sidebar */}
@@ -160,7 +104,7 @@ useEffect(() => {
                     className={`
                       group flex items-center px-2 py-2 text-base font-medium rounded-md
                       ${isActive(item.path) 
-                        ? 'bg-purple-800 text-white' 
+                        ? 'bg-emerald-700 text-white' 
                         : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900'}
                     `}
                     onClick={closeSidebar}
@@ -196,7 +140,7 @@ useEffect(() => {
                     className={`
                       group flex items-center px-2 py-2 text-sm font-medium rounded-md 
                       ${isActive(item.path) 
-                        ? 'bg-purple-800 text-white' 
+                        ? 'bg-emerald-700 text-white' 
                         : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900'}
                     `}
                   >
@@ -220,7 +164,7 @@ useEffect(() => {
         <div className="md:hidden pl-1 pt-1 sm:pl-3 sm:pt-3">
           <button
             type="button"
-            className="-ml-0.5 -mt-0.5 h-12 w-12 inline-flex items-center justify-center rounded-md text-gray-500 hover:text-gray-900 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-purple-500"
+            className="-ml-0.5 -mt-0.5 h-12 w-12 inline-flex items-center justify-center rounded-md text-gray-500 hover:text-gray-900 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-emerald-500"
             onClick={() => setSidebarOpen(true)}
           >
             <span className="sr-only">Open sidebar</span>

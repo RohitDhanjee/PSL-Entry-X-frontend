@@ -122,7 +122,7 @@
 //       const url = URL.createObjectURL(blob);
 //       const a = document.createElement('a');
 //       a.href = url;
-//       a.download = 'xdrm-2fa-backup-codes.txt';
+//       a.download = 'psl-entry-x-2fa-backup-codes.txt';
 //       document.body.appendChild(a);
 //       a.click();
 //       document.body.removeChild(a);
@@ -153,7 +153,7 @@
 //         {/* Initial Step - Enable 2FA */}
 //         {step === 'initial' && (
 //           <>
-//             <div className="bg-gradient-to-r from-purple-600 to-purple-700 p-6 text-white">
+//             <div className="bg-gradient-to-r from-emerald-600 to-emerald-700 p-6 text-white">
 //               <div className="flex items-center justify-between">
 //                 <div className="flex items-center gap-3">
 //                   <div className="p-2 bg-white bg-opacity-20 rounded-lg">
@@ -187,19 +187,19 @@
 //                 <h3 className="font-semibold text-gray-900">How it works:</h3>
 //                 <ol className="space-y-2 text-sm text-gray-700">
 //                   <li className="flex gap-2">
-//                     <span className="font-bold text-purple-600">1.</span>
+//                     <span className="font-bold text-emerald-600">1.</span>
 //                     <span>We'll generate a QR code for your authenticator app</span>
 //                   </li>
 //                   <li className="flex gap-2">
-//                     <span className="font-bold text-purple-600">2.</span>
+//                     <span className="font-bold text-emerald-600">2.</span>
 //                     <span>Scan the QR code with your authenticator app</span>
 //                   </li>
 //                   <li className="flex gap-2">
-//                     <span className="font-bold text-purple-600">3.</span>
+//                     <span className="font-bold text-emerald-600">3.</span>
 //                     <span>Enter the 6-digit code to verify</span>
 //                   </li>
 //                   <li className="flex gap-2">
-//                     <span className="font-bold text-purple-600">4.</span>
+//                     <span className="font-bold text-emerald-600">4.</span>
 //                     <span>Save your backup codes in a safe place</span>
 //                   </li>
 //                 </ol>
@@ -215,7 +215,7 @@
 //                 <button
 //                   onClick={handleEnable2FA}
 //                   disabled={loading}
-//                   className="flex-1 px-4 py-3 bg-purple-600 text-white rounded-lg font-medium hover:bg-purple-700 transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
+//                   className="flex-1 px-4 py-3 bg-emerald-600 text-white rounded-lg font-medium hover:bg-emerald-700 transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
 //                 >
 //                   {loading ? (
 //                     <>
@@ -237,7 +237,7 @@
 //         {/* Setup Step - Show QR Code */}
 //         {step === 'setup' && qrCode && secret && (
 //           <>
-//             <div className="bg-gradient-to-r from-purple-600 to-purple-700 p-6 text-white">
+//             <div className="bg-gradient-to-r from-emerald-600 to-emerald-700 p-6 text-white">
 //               <div className="flex items-center justify-between">
 //                 <div className="flex items-center gap-3">
 //                   <div className="p-2 bg-white bg-opacity-20 rounded-lg">
@@ -268,7 +268,7 @@
 //                   </code>
 //                   <button
 //                     onClick={handleCopySecret}
-//                     className="p-2 text-purple-600 hover:bg-purple-50 rounded-lg transition-colors"
+//                     className="p-2 text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors"
 //                     title="Copy secret key"
 //                   >
 //                     <Copy className="w-5 h-5" />
@@ -296,7 +296,7 @@
 //                 <button
 //                   onClick={() => setShowVerifyModal(true)}
 //                   disabled={loading}
-//                   className="flex-1 px-4 py-3 bg-purple-600 text-white rounded-lg font-medium hover:bg-purple-700 transition-colors"
+//                   className="flex-1 px-4 py-3 bg-emerald-600 text-white rounded-lg font-medium hover:bg-emerald-700 transition-colors"
 //                 >
 //                   Enter Code
 //                 </button>
@@ -607,7 +607,7 @@ const TwoFactorAuth = ({ isOpen, onClose, isEnabled, onStatusChange }) => {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'xdrm-2fa-backup-codes.txt';
+      a.download = 'psl-entry-x-2fa-backup-codes.txt';
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -645,7 +645,7 @@ const TwoFactorAuth = ({ isOpen, onClose, isEnabled, onStatusChange }) => {
         {/* Initial Step - Enable 2FA */}
         {step === 'initial' && (
           <>
-            <div className="bg-gradient-to-r from-purple-600 to-purple-700 p-6 text-white">
+            <div className="bg-gradient-to-r from-emerald-600 to-emerald-700 p-6 text-white">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-3">
                   <div className="p-2 bg-white bg-opacity-20 rounded-lg">
@@ -679,19 +679,19 @@ const TwoFactorAuth = ({ isOpen, onClose, isEnabled, onStatusChange }) => {
                 <h3 className="font-semibold text-gray-900">How it works:</h3>
                 <ol className="space-y-2 text-sm text-gray-700">
                   <li className="flex gap-2">
-                    <span className="font-bold text-purple-600">1.</span>
+                    <span className="font-bold text-emerald-600">1.</span>
                     <span>We'll generate a QR code for your authenticator app</span>
                   </li>
                   <li className="flex gap-2">
-                    <span className="font-bold text-purple-600">2.</span>
+                    <span className="font-bold text-emerald-600">2.</span>
                     <span>Scan the QR code with your authenticator app</span>
                   </li>
                   <li className="flex gap-2">
-                    <span className="font-bold text-purple-600">3.</span>
+                    <span className="font-bold text-emerald-600">3.</span>
                     <span>Enter the 6-digit code to verify</span>
                   </li>
                   <li className="flex gap-2">
-                    <span className="font-bold text-purple-600">4.</span>
+                    <span className="font-bold text-emerald-600">4.</span>
                     <span>Save your backup codes in a safe place</span>
                   </li>
                 </ol>
@@ -707,7 +707,7 @@ const TwoFactorAuth = ({ isOpen, onClose, isEnabled, onStatusChange }) => {
                 <button
                   onClick={handleEnable2FA}
                   disabled={loading}
-                  className="flex-1 px-4 py-3 bg-purple-600 text-white rounded-lg font-medium hover:bg-purple-700 transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
+                  className="flex-1 px-4 py-3 bg-emerald-600 text-white rounded-lg font-medium hover:bg-emerald-700 transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
                 >
                   {loading ? (
                     <>
@@ -729,7 +729,7 @@ const TwoFactorAuth = ({ isOpen, onClose, isEnabled, onStatusChange }) => {
         {/* Setup Step - Show QR Code */}
         {step === 'setup' && qrCode && secret && (
           <>
-            <div className="bg-gradient-to-r from-purple-600 to-purple-700 p-6 text-white">
+            <div className="bg-gradient-to-r from-emerald-600 to-emerald-700 p-6 text-white">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-3">
                   <div className="p-2 bg-white bg-opacity-20 rounded-lg">
@@ -760,7 +760,7 @@ const TwoFactorAuth = ({ isOpen, onClose, isEnabled, onStatusChange }) => {
                   </code>
                   <button
                     onClick={handleCopySecret}
-                    className="p-2 text-purple-600 hover:bg-purple-50 rounded-lg transition-colors"
+                    className="p-2 text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors"
                     title="Copy secret key"
                   >
                     <Copy className="w-5 h-5" />
@@ -788,7 +788,7 @@ const TwoFactorAuth = ({ isOpen, onClose, isEnabled, onStatusChange }) => {
                 <button
                   onClick={() => setShowVerifyModal(true)}
                   disabled={loading}
-                  className="flex-1 px-4 py-3 bg-purple-600 text-white rounded-lg font-medium hover:bg-purple-700 transition-colors"
+                  className="flex-1 px-4 py-3 bg-emerald-600 text-white rounded-lg font-medium hover:bg-emerald-700 transition-colors"
                 >
                   Enter Code
                 </button>

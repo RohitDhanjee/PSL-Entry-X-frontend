@@ -13,14 +13,13 @@ const api = axios.create({
   timeout: 40000, // ✅ Reduced timeout from 30s to 10s for faster failure detection
 });
 
-// Helper function to get user identifier (user ID for PayPal, wallet for crypto)
+// Helper function to get user identifier (wallet-first)
 const getUserIdentifier = () => {
   const userData = localStorage.getItem("userData");
   if (userData) {
     try {
       const user = JSON.parse(userData);
-      // For PayPal users, use user ID. For crypto users, use wallet address
-      return user.paypal_merchant_id ? user.id : user.wallet_address;
+      return user.wallet_address || user.id || null;
     } catch (error) {
       console.error("Error parsing user data:", error);
     }
@@ -28,23 +27,12 @@ const getUserIdentifier = () => {
   return null;
 };
 
-// ✅ DEPRECATED: Use UserIdentifier.hasPaymentMethod(user, "paypal") instead
-// Helper function to check if user is PayPal user (kept for backward compatibility)
-const isPayPalUser = () => {
-  const userData = localStorage.getItem("userData");
-  if (userData) {
-    try {
-      const user = JSON.parse(userData);
-      return !!(user.paypal_merchant_id && user.paypal_onboarded);
-    } catch (error) {
-      console.error("Error parsing user data:", error);
-    }
-  }
-  return false;
-};
-
 // Request interceptor to add auth token
 api.interceptors.request.use((config) => {
+  const safeConfig = config || {};
+  safeConfig.headers = safeConfig.headers || {};
+  safeConfig.method = safeConfig.method || "get";
+
   const token = localStorage.getItem("token");
   // console.log(
   //   `API Request: ${config.method?.toUpperCase()} ${
@@ -52,12 +40,12 @@ api.interceptors.request.use((config) => {
   //   } - Token: ${!!token}`
   // );
   if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
+    safeConfig.headers.Authorization = `Bearer ${token}`;
     // console.log("API: Authorization header added");
   } else {
     // console.warn("API: No token available for request");
   }
-  return config;
+  return safeConfig;
 });
 
 // Response interceptor for error handling
@@ -296,28 +284,6 @@ export const authAPI = {
       console.error("API: Connect-wallet error:", error.response || error);
       handleApiError(error, "Wallet connection");
     }
-  },
-
-  connectPayPal: async (data) => {
-    return api
-      .post("/auth/connect-paypal", data)
-      .then((res) => {
-        if (res.data.access_token) {
-          localStorage.setItem("token", res.data.access_token);
-        }
-        if (res.data.user) {
-          localStorage.setItem("userData", JSON.stringify(res.data.user));
-        }
-        return res.data;
-      })
-      .catch((error) => handleApiError(error, "PayPal connection"));
-  },
-
-  disconnectPayPal: async () => {
-    return api
-      .post("/auth/disconnect-paypal")
-      .then((res) => res.data)
-      .catch((error) => handleApiError(error, "PayPal disconnection"));
   },
 
   // Get current user info
@@ -611,21 +577,21 @@ export const usageAPI = {
   }
 };
 
-// Enhanced artworksAPI with better error handling
-export const artworksAPI = {
+// Enhanced ticketsAPI with better error handling
+export const ticketsAPI = {
   update: async (artworkId, data) => {
     try {
-      const response = await api.put(`/artwork/${artworkId}`, data);
+      const response = await api.put(`/tickets/${artworkId}`, data);
       return response.data;
     } catch (error) {
-      handleApiError(error, `Update artwork ${artworkId}`);
+      handleApiError(error, `Update ticket ${artworkId}`);
       throw error;
     }
   },
 
   checkDuplicates: async (formData) => {
     try {
-      const response = await api.post("/artwork/check-duplicates", formData, {
+      const response = await api.post("/tickets/check-duplicates", formData, {
         headers: {
           "Content-Type": "multipart/form-data",
         },
@@ -642,29 +608,29 @@ export const artworksAPI = {
 
   delist: async (artworkId) => {
     try {
-      const response = await api.post(`/artwork/${artworkId}/delist`);
+      const response = await api.post(`/tickets/${artworkId}/delist`);
       return response.data;
     } catch (error) {
-      handleApiError(error, "Delist artwork");
+      handleApiError(error, "Delist ticket");
       throw error; // Re-throw to allow frontend to handle
     }
   },
 
   listForSale: async (artworkId, price) => {
     try {
-      const response = await api.post(`/artwork/${artworkId}/list-for-sale`, {
+      const response = await api.post(`/tickets/${artworkId}/list-for-sale`, {
         price: price
       });
       return response.data;
     } catch (error) {
-      handleApiError(error, "List artwork for sale");
+      handleApiError(error, "List ticket for sale");
       throw error; // Re-throw to allow frontend to handle
     }
   },
 
   classifyAI: async (formData) => {
     try {
-      const response = await api.post("/artwork/classify-ai", formData, {
+      const response = await api.post("/tickets/classify-ai", formData, {
         headers: {
           "Content-Type": "multipart/form-data",
         },
@@ -697,7 +663,7 @@ export const artworksAPI = {
       // }
 
       const response = await api.post(
-        "/artwork/register-with-image",
+        "/tickets/register-with-image",
         formData,
         {
           headers: {
@@ -728,7 +694,7 @@ export const artworksAPI = {
         )
       );
 
-      const response = await api.post("/artwork/confirm-registration", safeData, {
+      const response = await api.post("/tickets/confirm-registration", safeData, {
         timeout: 60000, // 1 minute for confirmation
       });
       return response.data;
@@ -745,48 +711,48 @@ export const artworksAPI = {
   // Rest of your existing methods...
   getAll: async (params = {}) => {
     try {
-      const response = await api.get("/artwork", { params });
+      const response = await api.get("/tickets", { params });
 
       // ✅ Handle multiple response formats - simplified
       const data = response.data;
-      let artworks = [];
+      let tickets = [];
 
       if (Array.isArray(data)) {
-        artworks = data;
-      } else if (data?.artworks) {
-        artworks = Array.isArray(data.artworks) ? data.artworks : [];
+        tickets = data;
+      } else if (data?.tickets) {
+        tickets = Array.isArray(data.tickets) ? data.tickets : [];
       } else if (data?.data) {
-        artworks = Array.isArray(data.data) ? data.data : [];
+        tickets = Array.isArray(data.data) ? data.data : [];
       } else if (data?.results) {
-        artworks = Array.isArray(data.results) ? data.results : [];
+        tickets = Array.isArray(data.results) ? data.results : [];
       }
 
       return {
-        data: artworks,
-        artworks: artworks, // Also include for backward compatibility
-        total: data?.total || artworks.length,
+        data: tickets,
+        tickets: tickets, // Also include for backward compatibility
+        total: data?.total || tickets.length,
         page: data?.page || 1,
         size: data?.size || 20,
         has_next: data?.has_next || false,
       };
     } catch (error) {
-      handleApiError(error, "Fetch artworks");
+      handleApiError(error, "Fetch tickets");
       throw error; // Re-throw to allow caller to handle
     }
   },
 
-  // ✅ Get artwork counts by payment method
+  // ✅ Get ticket counts by payment method
   getCounts: () =>
     api
-      .get("/artwork/counts")
+      .get("/tickets/counts")
       .then((res) => res.data)
-      .catch((error) => handleApiError(error, "Get artwork counts")),
+      .catch((error) => handleApiError(error, "Get ticket counts")),
 
   getById: (tokenId) =>
     api
-      .get(`/artwork/${tokenId}`)
+      .get(`/tickets/${tokenId}`)
       .then((res) => res.data)
-      .catch((error) => handleApiError(error, `Fetch artwork ${tokenId}`)),
+      .catch((error) => handleApiError(error, `Fetch ticket ${tokenId}`)),
 
   getByOwner: async (ownerAddress, params = {}) => {
     try {
@@ -796,40 +762,40 @@ export const artworksAPI = {
         throw new Error("User identifier not found");
       }
 
-      console.log(`📍 Fetching artworks for: ${userIdentifier}`);
-      const response = await api.get(`/artwork/owner/${userIdentifier}`, {
+      console.log(`📍 Fetching tickets for: ${userIdentifier}`);
+      const response = await api.get(`/tickets/owner/${userIdentifier}`, {
         params,
       });
 
-      let artworks = [];
+      let tickets = [];
       let total = 0;
 
-      if (response.data && Array.isArray(response.data.artworks)) {
-        artworks = response.data.artworks;
-        total = response.data.total || artworks.length;
+      if (response.data && Array.isArray(response.data.tickets)) {
+        tickets = response.data.tickets;
+        total = response.data.total || tickets.length;
       } else if (Array.isArray(response.data)) {
-        artworks = response.data;
+        tickets = response.data;
         total = response.data.length;
       } else if (
         response.data &&
         response.data.data &&
         Array.isArray(response.data.data)
       ) {
-        artworks = response.data.data;
-        total = response.data.total || artworks.length;
+        tickets = response.data.data;
+        total = response.data.total || tickets.length;
       }
 
-      console.log(`📦 Owner artworks:`, { count: artworks.length, total });
+      console.log(`📦 Owner tickets:`, { count: tickets.length, total });
 
       return {
-        data: artworks,
+        data: tickets,
         total: total,
         page: response.data?.page || 1,
         size: response.data?.size || 20,
         has_next: response.data?.has_next || false,
       };
     } catch (error) {
-      console.warn(`Owner artworks failed:`, error.message);
+      console.warn(`Owner tickets failed:`, error.message);
       return {
         data: [],
         total: 0,
@@ -848,33 +814,33 @@ export const artworksAPI = {
         throw new Error("User identifier not found");
       }
 
-      console.log(`📍 Fetching creator artworks for: ${userIdentifier}`);
-      const response = await api.get(`/artwork/creator/${userIdentifier}`, {
+      console.log(`📍 Fetching creator tickets for: ${userIdentifier}`);
+      const response = await api.get(`/tickets/creator/${userIdentifier}`, {
         params,
       });
 
-      let artworks = [];
+      let tickets = [];
       let total = 0;
 
-      if (response.data && Array.isArray(response.data.artworks)) {
-        artworks = response.data.artworks;
-        total = response.data.total || artworks.length;
+      if (response.data && Array.isArray(response.data.tickets)) {
+        tickets = response.data.tickets;
+        total = response.data.total || tickets.length;
       } else if (Array.isArray(response.data)) {
-        artworks = response.data;
+        tickets = response.data;
         total = response.data.length;
       }
 
-      console.log(`📦 Creator artworks:`, { count: artworks.length, total });
+      console.log(`📦 Creator tickets:`, { count: tickets.length, total });
 
       return {
-        data: artworks,
+        data: tickets,
         total: total,
         page: response.data?.page || 1,
         size: response.data?.size || 20,
         has_next: response.data?.has_next || false,
       };
     } catch (error) {
-      console.warn(`Creator artworks failed:`, error.message);
+      console.warn(`Creator tickets failed:`, error.message);
       return {
         data: [],
         total: 0,
@@ -889,7 +855,7 @@ export const artworksAPI = {
   getCategories: async (type = null) => {
     try {
       const params = type ? { type } : {};
-      const response = await api.get("/artwork/categories", { params });
+      const response = await api.get("/tickets/categories", { params });
       return response.data;
     } catch (error) {
       console.error("Failed to fetch categories:", error);
@@ -900,7 +866,7 @@ export const artworksAPI = {
 
   createCategory: async (categoryData) => {
     try {
-      const response = await api.post("/artwork/categories", categoryData);
+      const response = await api.post("/tickets/categories", categoryData);
       return response.data;
     } catch (error) {
       handleApiError(error, "Create category");
@@ -909,14 +875,14 @@ export const artworksAPI = {
 
   getBlockchainInfo: (artworkId) =>
     api
-      .get(`/artwork/${artworkId}/blockchain`)
+      .get(`/tickets/${artworkId}/blockchain`)
       .then((res) => res.data)
       .catch((error) =>
         handleApiError(error, `Fetch blockchain info ${artworkId}`)
       ),
 
   getByTokenId: (artworkId) => {
-    return api.get(`/artwork/${artworkId}`);
+    return api.get(`/tickets/${artworkId}`);
   },
 
   // ✅ UPDATED: Prepare sale transaction with better error handling
@@ -938,7 +904,7 @@ export const artworksAPI = {
       };
 
       const response = await api.post(
-        "/artwork/prepare-sale-transaction",
+        "/tickets/prepare-sale-transaction",
         requestData,
         {
           timeout: 30000,
@@ -967,7 +933,7 @@ export const artworksAPI = {
         payment_method: data.payment_method || "crypto",
       };
 
-      const response = await api.post("/artwork/confirm-sale", requestData, {
+      const response = await api.post("/tickets/confirm-sale", requestData, {
         timeout: 30000, // 30 second timeout
       });
 
@@ -979,10 +945,10 @@ export const artworksAPI = {
     }
   },
 
-  // ✅ NEW: Check if artwork is owned by current user
+  // ✅ NEW: Check if ticket is owned by current user
   checkOwnership: async (tokenId) => {
     try {
-      const response = await api.get(`/artwork/${tokenId}/ownership-check`);
+      const response = await api.get(`/tickets/${tokenId}/ownership-check`);
       return response.data;
     } catch (error) {
       console.error("Failed to check ownership:", error);
@@ -990,19 +956,9 @@ export const artworksAPI = {
     }
   },
 
-  confirmPaypalPayment: async (data) => {
-    try {
-      const response = await api.post("/artwork/confirm-paypal-payment", data);
-      return response.data;
-    } catch (error) {
-      console.error("PayPal confirmation failed:", error);
-      throw error;
-    }
-  },
-
   getBlockchainHealth: async () => {
     try {
-      const response = await api.get("/artwork/health/blockchain");
+      const response = await api.get("/tickets/health/blockchain");
       return response.data;
     } catch (error) {
       console.error("Failed to get blockchain health:", error);
@@ -1014,10 +970,10 @@ export const artworksAPI = {
     }
   },
 
-  // ✅ NEW: Register off-chain artwork on blockchain
+  // ✅ NEW: Register off-chain ticket on blockchain
   registerOnChain: async (artworkId) => {
     try {
-      const response = await api.post(`/artwork/${artworkId}/register-on-chain`);
+      const response = await api.post(`/tickets/${artworkId}/register-on-chain`);
       return response.data;
     } catch (error) {
       console.error("Failed to prepare blockchain registration:", error);
@@ -1029,7 +985,7 @@ export const artworksAPI = {
   // ✅ NEW: Confirm blockchain registration
   confirmOnChainRegistration: async (artworkId, txHash, network = null) => {
     try {
-      const response = await api.post(`/artwork/${artworkId}/confirm-on-chain-registration`, {
+      const response = await api.post(`/tickets/${artworkId}/confirm-on-chain-registration`, {
         tx_hash: txHash,
         network: network
       });
@@ -1094,7 +1050,7 @@ const getDefaultCategories = (type) => {
       {
         name: "Installation Art",
         type: "medium",
-        description: "Large-scale, immersive artworks",
+        description: "Large-scale, immersive tickets",
       },
       {
         name: "Performance Art",
@@ -1262,7 +1218,7 @@ export const licensesAPI = {
       }
       formData.append("license_type", data.license_type);
 
-      const response = await api.post("/license/purchase", formData, {
+      const response = await api.post("/licenses/purchase", formData, {
         headers: {
           "Content-Type": "multipart/form-data",
         },
@@ -1278,7 +1234,7 @@ export const licensesAPI = {
   // Calculate license price
   calculatePrice: async (artworkPrice, licenseType, artworkId = null) => {
     try {
-      const response = await api.get("/license/prices/calculate", {
+      const response = await api.get("/licenses/prices/calculate", {
         params: { 
           artwork_price: artworkPrice, 
           license_type: licenseType,
@@ -1295,7 +1251,7 @@ export const licensesAPI = {
   // License configuration management
   getLicenseConfigs: async (activeOnly = false) => {
     try {
-      const response = await api.get("/license/config", {
+      const response = await api.get("/licenses/config", {
         params: { active_only: activeOnly },
       });
       return response.data;
@@ -1307,7 +1263,7 @@ export const licensesAPI = {
 
   getActiveLicenseConfig: async () => {
     try {
-      const response = await api.get("/license/config/active");
+      const response = await api.get("/licenses/config/active");
       return response.data;
     } catch (error) {
       console.error("Failed to get active license config:", error);
@@ -1317,7 +1273,7 @@ export const licensesAPI = {
 
   createLicenseConfig: async (configData) => {
     try {
-      const response = await api.post("/license/config", configData);
+      const response = await api.post("/licenses/config", configData);
       return response.data;
     } catch (error) {
       throw handleApiError(error, "Create license config");
@@ -1326,7 +1282,7 @@ export const licensesAPI = {
 
   updateLicenseConfig: async (configId, updateData) => {
     try {
-      const response = await api.put(`/license/config/${configId}`, updateData);
+      const response = await api.put(`/licenses/config/${configId}`, updateData);
       return response.data;
     } catch (error) {
       throw handleApiError(error, "Update license config");
@@ -1347,7 +1303,7 @@ export const licensesAPI = {
 
       console.log("🔄 Preparing REAL blockchain license purchase:", data);
 
-      const response = await api.post("/license/purchase-simple", formData, {
+      const response = await api.post("/licenses/purchase-simple", formData, {
         headers: {
           "Content-Type": "multipart/form-data",
         },
@@ -1361,34 +1317,6 @@ export const licensesAPI = {
     }
   },
 
-  // Purchase license with PayPal for PayPal-registered artworks
-  purchasePaypal: async (data) => {
-    try {
-      const formData = new FormData();
-      if (data.artwork_id || data.artworkId) {
-          formData.append("artwork_id", data.artwork_id || data.artworkId);
-      }
-      if (data.token_id || data.tokenId) {
-          formData.append("token_id", (data.token_id || data.tokenId).toString());
-      }
-      formData.append("license_type", data.license_type);
-
-      console.log("🔄 Preparing PayPal license purchase:", data);
-
-      const response = await api.post("/license/purchase-paypal", formData, {
-        headers: {
-          "Content-Type": "multipart/form-data",
-        },
-        timeout: 30000,
-      });
-
-      console.log("✅ PayPal license purchase response:", response.data);
-      return response.data;
-    } catch (error) {
-      throw handleApiError(error, "Purchase license PayPal");
-    }
-  },
-
   // Confirm license purchase after MetaMask transaction
   confirmPurchase: async (confirmationData) => {
     try {
@@ -1398,7 +1326,7 @@ export const licensesAPI = {
       );
 
       const response = await api.post(
-        "/license/confirm-purchase",
+        "/licenses/confirm-purchase",
         confirmationData,
         {
           timeout: 30000,
@@ -1415,7 +1343,7 @@ export const licensesAPI = {
   // Check blockchain health
   getBlockchainHealth: async () => {
     try {
-      const response = await api.get("/license/health/blockchain");
+      const response = await api.get("/licenses/health/blockchain");
       return response.data;
     } catch (error) {
       console.error("Failed to get blockchain health:", error);
@@ -1439,7 +1367,7 @@ export const licensesAPI = {
          params.artwork_id = artworkPrice; 
       }
       
-      const response = await api.get("/license/prices", { params });
+      const response = await api.get("/licenses/prices", { params });
       return response.data;
     } catch (error) {
       console.error("Failed to get license prices:", error);
@@ -1454,7 +1382,7 @@ export const licensesAPI = {
   // Revoke license
   revoke: async (licenseId) => {
     try {
-      const response = await api.post(`/license/${licenseId}/revoke`);
+      const response = await api.post(`/licenses/${licenseId}/revoke`);
       return response.data;
     } catch (error) {
       throw handleApiError(error, `Revoke license ${licenseId}`);
@@ -1463,7 +1391,7 @@ export const licensesAPI = {
   // Confirm revoke after blockchain transaction
   confirmRevoke: async (licenseId, confirmationData) => {
     try {
-      const response = await api.post(`/license/${licenseId}/revoke/confirm`, confirmationData);
+      const response = await api.post(`/licenses/${licenseId}/revoke/confirm`, confirmationData);
       return response.data;
     } catch (error) {
       throw handleApiError(error, `Confirm revoke license ${licenseId}`);
@@ -1490,7 +1418,7 @@ export const licensesAPI = {
         queryParams.append("size", params.size.toString());
       }
 
-      const url = `/license/user/${userIdentifier}${queryParams.toString() ? "?" + queryParams.toString() : ""
+      const url = `/licenses/user/${userIdentifier}${queryParams.toString() ? "?" + queryParams.toString() : ""
         }`;
       const response = await api.get(url);
 
@@ -1537,7 +1465,7 @@ export const licensesAPI = {
   // Get buyer licenses directly from blockchain
   getBuyerFromBlockchain: async (buyerAddress) => {
     try {
-      const response = await api.get(`/license/buyer/${buyerAddress}`);
+      const response = await api.get(`/licenses/buyer/${buyerAddress}`);
       return response.data;
     } catch (error) {
       console.error("Failed to get buyer licenses from blockchain:", error);
@@ -1548,7 +1476,7 @@ export const licensesAPI = {
   // Get license info from blockchain
   getLicenseInfo: async (licenseId) => {
     try {
-      const response = await api.get(`/license/${licenseId}/info`);
+      const response = await api.get(`/licenses/${licenseId}/info`);
       return response.data;
     } catch (error) {
       console.error(`Failed to get license info for ${licenseId}:`, error);
@@ -1559,7 +1487,7 @@ export const licensesAPI = {
   // Get license status
   getLicenseStatus: async (licenseId) => {
     try {
-      const response = await api.get(`/license/${licenseId}/status`);
+      const response = await api.get(`/licenses/${licenseId}/status`);
       return response.data;
     } catch (error) {
       console.error(`Failed to get license status for ${licenseId}:`, error);
@@ -1570,7 +1498,7 @@ export const licensesAPI = {
   // Keep existing methods for compatibility
   getAll: async (params = {}) => {
     try {
-      const response = await api.get("/license", { params });
+      const response = await api.get("/licenses", { params });
       return response.data;
     } catch (error) {
       throw handleApiError(error, "Fetch licenses");
@@ -1579,7 +1507,7 @@ export const licensesAPI = {
 
   getById: async (licenseId) => {
     try {
-      const response = await api.get(`/license/${licenseId}`);
+      const response = await api.get(`/licenses/${licenseId}`);
       return response.data;
     } catch (error) {
       throw handleApiError(error, `Fetch license ${licenseId}`);
@@ -1588,10 +1516,10 @@ export const licensesAPI = {
 
   getByArtwork: async (artworkId, params = {}) => {
     try {
-      const response = await api.get(`/license/artwork/${artworkId}`, { params });
+      const response = await api.get(`/licenses/ticket/${artworkId}`, { params });
       return response.data;
     } catch (error) {
-      throw handleApiError(error, `Fetch artwork licenses ${artworkId}`);
+      throw handleApiError(error, `Fetch ticket licenses ${artworkId}`);
     }
   },
 
@@ -1782,99 +1710,40 @@ export const chatbotAPI = {
       lowerMessage.includes("hi") ||
       lowerMessage.includes("hey")
     ) {
-      return "Hello! I'm ArtGuard AI, your digital artwork protection assistant. How can I help you today?";
+      return "Hello! I'm ArtGuard AI, your digital ticket protection assistant. How can I help you today?";
     }
 
     if (lowerMessage.includes("protect") || lowerMessage.includes("security")) {
-      return "To protect your digital artwork, we use blockchain technology to create immutable ownership records. You can upload your artwork, register it on the blockchain, and set up licensing terms to prevent unauthorized use.";
+      return "To protect your digital ticket, we use blockchain technology to create immutable ownership records. You can upload your ticket, register it on the blockchain, and set up licensing terms to prevent unauthorized use.";
     }
 
     if (lowerMessage.includes("blockchain")) {
-      return "Blockchain registration creates a permanent, tamper-proof record of your artwork's ownership and provenance. Each artwork gets a unique digital fingerprint stored on the blockchain that can't be altered or deleted.";
+      return "Blockchain registration creates a permanent, tamper-proof record of your ticket's ownership and provenance. Each ticket gets a unique digital fingerprint stored on the blockchain that can't be altered or deleted.";
     }
 
     if (
       lowerMessage.includes("license") ||
       lowerMessage.includes("licensing")
     ) {
-      return "Our licensing system allows you to set specific terms for how your artwork can be used. You can define usage rights, expiration dates, and pricing. Smart contracts automatically enforce these terms.";
+      return "Our licensing system allows you to set specific terms for how your ticket can be used. You can define usage rights, expiration dates, and pricing. Smart contracts automatically enforce these terms.";
     }
 
     if (
       lowerMessage.includes("piracy") ||
       lowerMessage.includes("unauthorized")
     ) {
-      return "We monitor the web for unauthorized use of your registered artwork. Our system detects potential piracy and helps you take appropriate action to protect your intellectual property.";
+      return "We monitor the web for unauthorized use of your registered ticket. Our system detects potential piracy and helps you take appropriate action to protect your intellectual property.";
     }
 
     if (lowerMessage.includes("price") || lowerMessage.includes("cost")) {
       return "We offer flexible pricing plans for artists. Basic protection is free, while advanced features like automated piracy detection and premium licensing options are available in our paid plans.";
     }
 
-    return "I specialize in digital artwork protection, blockchain registration, and licensing. You can ask me about: protecting your artwork, blockchain technology, licensing options, piracy detection, or pricing plans. How can I assist you?";
+    return "I specialize in digital ticket protection, blockchain registration, and licensing. You can ask me about: protecting your ticket, blockchain technology, licensing options, piracy detection, or pricing plans. How can I assist you?";
   },
 };
 
-export const recommendationAPI = {
-  // Get personalized recommendations for user (with optional payment_method filter)
-  getRecommendations: async (userId, k = 5, paymentMethod = null) => {
-    try {
-      let url = `/recommend/${userId}?k=${k}`;
-      if (paymentMethod && paymentMethod !== "all") {
-        url += `&payment_method=${paymentMethod}`;
-      }
-      // ✅ Increased timeout for recommendations (60 seconds - complex operation)
-      const response = await api.get(url, {
-        timeout: 60000, // 60 seconds for recommendations
-      });
-      return response.data;
-    } catch (error) {
-      // ✅ Silent error handling - recommendations are non-critical
-      if (error.code === 'ECONNABORTED') {
-        console.warn("⚠️ Recommendations API timeout - continuing without recommendations");
-      } else {
-        console.warn("⚠️ Failed to fetch recommendations - continuing without recommendations");
-      }
-      // Return empty recommendations if API fails
-      return {
-        recommendations: {
-          recommended_for_you: [],
-          search_based: [],
-          purchase_based: [],
-          upload_based: [],
-          view_based: [],
-        },
-        has_history: false,
-        message: "Recommendations unavailable",
-      };
-    }
-  },
 
-  // Search artworks with semantic search
-  searchArtworks: async (query, k = 20) => {
-    try {
-      const response = await api.get(
-        `/search?query=${encodeURIComponent(query)}&k=${k}`
-      );
-      return response.data;
-    } catch (error) {
-      console.error("Search failed:", error);
-      throw new Error("Search service is temporarily unavailable");
-    }
-  },
-
-  // Track artwork view for recommendations
-  trackArtworkView: async (artworkId) => {
-    try {
-      const response = await api.post(`/artwork/${artworkId}/view`);
-      return response.data;
-    } catch (error) {
-      console.error("Failed to track artwork view:", error);
-      // Don't throw error for tracking failures
-      return { success: false };
-    }
-  },
-};
 
 // Web3 API
 export const web3API = {
@@ -1886,9 +1755,9 @@ export const web3API = {
 
   getArtworkCount: () =>
     api
-      .get("/web3/artwork-count")
+      .get("/web3/ticket-count")
       .then((res) => res.data)
-      .catch((error) => handleApiError(error, "Artwork count")),
+      .catch((error) => handleApiError(error, "Ticket count")),
 
   prepareRegisterTransaction: (data) =>
     api
@@ -1928,7 +1797,7 @@ export const web3API = {
 };
 
 // ============================================
-// PSL Smart-Ticketing API (Hackathon Demo)
+// PSL Entry X API (Hackathon Demo)
 // ============================================
 export const pslAPI = {
   /**
@@ -1944,6 +1813,27 @@ export const pslAPI = {
   getTicketDetails: (ticketId) =>
     api.get(`/psl/tickets/${ticketId}`)
       .catch((error) => handleApiError(error, "Fetch ticket details")),
+
+  /**
+   * Update an issuer-owned PSL ticket record
+   */
+  updateTicket: (ticketId, data) =>
+    api.patch(`/psl/tickets/${ticketId}`, data)
+      .catch((error) => handleApiError(error, "Update PSL ticket")),
+
+  /**
+   * Delete an issuer-owned PSL ticket record
+   */
+  deleteTicket: (ticketId) =>
+    api.delete(`/psl/tickets/${ticketId}`)
+      .catch((error) => handleApiError(error, "Delete PSL ticket")),
+
+  /**
+   * Create reissue draft for organizer-driven on-chain reupload flow
+   */
+  reissueTicketDraft: (ticketId, data = {}) =>
+    api.post(`/psl/tickets/${ticketId}/reissue-draft`, data)
+      .catch((error) => handleApiError(error, "Create PSL reissue draft")),
 
   /**
    * Reveal dynamic QR code for stadium entry
